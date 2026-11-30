@@ -71,7 +71,6 @@ export interface StudentRecord extends Entity {
   fatherEmail?: string;
   fatherOccupation?: string;
   motherPhone?: string;
-  motherEmail?: string;
   motherOccupation?: string;
   /** Who acts as the guardian: the parents, or someone else. */
   guardianType?: 'Parents' | 'Guardian' | 'Others';
@@ -84,6 +83,14 @@ export interface StudentRecord extends Entity {
   /** Brothers and sisters who study at this school (student ids). */
   siblingIds?: string[];
   permanentAddress?: string;
+  // The current address in parts (`address` holds them as one line).
+  addressLine1?: string;
+  addressLine2?: string;
+  city?: string;
+  district?: string;
+  state?: string;
+  country?: string;
+  pincode?: string;
   /** Hostel block and room when the student boards. */
   hostelName?: string;
   hostelRoom?: string;

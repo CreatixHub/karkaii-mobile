@@ -57,6 +57,7 @@ export function toAdmissionRecord(
     address: [
       record.addressLine1,
       record.addressLine2,
+      record.postalCode,
     ].filter(Boolean).join(', '),
 
     classId: String(record.classId),

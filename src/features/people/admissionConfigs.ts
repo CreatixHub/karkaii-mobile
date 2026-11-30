@@ -10,6 +10,7 @@ import type { ResourceConfig } from '@/features/engine/types';
 import type { Tone } from '@/ui/tone';
 import { OPEN_STATUSES, completeness, docProgress, documentsFor, enrol, enrolBlocker, feeBalance, feeStatusOf, letterText, logOf, openSections } from './admissionLogic';
 import { classNoOf, freeSeats } from './promotionLogic';
+import { ADDRESS_FIELDS, composeAddress, hasAddress } from './addressFields';
 
 const statusTone: Record<string, Tone> = { Pending: 'warning', 'Under Review': 'info', Approved: 'success', Waitlisted: 'purple', Rejected: 'danger', Enrolled: 'teal' };
 const interviewTone: Record<string, Tone> = { 'Not Scheduled': 'neutral', Scheduled: 'info', Completed: 'success', Cancelled: 'danger' };
@@ -100,7 +101,7 @@ export const admissionsCfg: ResourceConfig<AdmissionRecord> = {
     { key: 'religion', label: 'Religion', type: 'text' },
     { key: 'nationality', label: 'Nationality', type: 'text', default: 'Indian' },
     { key: 'motherTongue', label: 'Mother Tongue', type: 'text' },
-    { key: 'address', label: 'Address', type: 'textarea' },
+    ...ADDRESS_FIELDS,
     { key: 'classId', label: 'Class Applied', type: 'select', required: true, optionsFrom: { collection: 'classes', label: (c: ClassRecord) => c.name }, section: 'Academic' },
     { key: 'sectionPref', label: 'Section Preference', type: 'select', options: ['A', 'B'], default: 'A' },
     { key: 'academicYear', label: 'Academic Year', type: 'select', required: true, options: ['2026-27', '2027-28'], default: '2026-27' },
@@ -140,6 +141,7 @@ export const admissionsCfg: ResourceConfig<AdmissionRecord> = {
   },
   defaults: () => ({ academicYear: '2026-27' }),
   prepare: (v, { existing, rows }) => {
+    const addressText = composeAddress(v);
     const firstName = String(v.firstName).trim();
     const lastName = String(v.lastName).trim();
     const classId = String(v.classId);
@@ -147,6 +149,8 @@ export const admissionsCfg: ResourceConfig<AdmissionRecord> = {
       name: `${firstName} ${lastName}`,
       firstName,
       lastName,
+      // The whole address as one line for lists and detail; an application saved before the split keeps its old line.
+      address: addressText || (hasAddress(v) ? '' : existing?.address ?? ''),
       documents: documentsFor(classId, existing?.documents),
       feeAmount: existing?.feePaid ? existing.feeAmount : admissionFeeFor(classNoOf(classId)),
     };

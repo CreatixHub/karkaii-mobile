@@ -9,6 +9,7 @@ import { admissionsCfg } from './admissionConfigs';
 import { configureAdmissionFields } from './admissionLiveConfig';
 import { createAdmissionResourceApi } from './admissionResourceApi';
 import type { LiveAdmissionRecord } from './admissionRecordAdapter';
+import { foldedRest, validateAddress } from './addressFields';
 
 
 const live = (r: AdmissionRecord) =>
@@ -194,9 +195,7 @@ export function buildLiveAdmissionConfig(
       )
         ? { classId: 'Select a valid school class' }
         : {}),
-      ...(String(v.address ?? '').length > 200
-        ? { address: 'Maximum 200 characters' }
-        : {}),
+      ...validateAddress(v, foldedRest),
     }),
 
     prepare: undefined,
