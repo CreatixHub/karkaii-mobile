@@ -83,6 +83,14 @@ export interface StudentRecord extends Entity {
   /** Brothers and sisters who study at this school (student ids). */
   siblingIds?: string[];
   permanentAddress?: string;
+  // The permanent address in parts (`permanentAddress` holds them as one line).
+  permAddressLine1?: string;
+  permAddressLine2?: string;
+  permCity?: string;
+  permDistrict?: string;
+  permState?: string;
+  permCountry?: string;
+  permPincode?: string;
   // The current address in parts (`address` holds them as one line).
   addressLine1?: string;
   addressLine2?: string;

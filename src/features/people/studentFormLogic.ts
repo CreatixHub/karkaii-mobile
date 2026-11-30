@@ -23,7 +23,7 @@ import {
   type UpdateStudentPayload,
 } from '@/services/api/studentsApi';
 import type { Option } from '@/ui/Fields';
-import { ADDRESS_FIELDS, composeAddress, foldedAll, validateAddress } from './addressFields';
+import { ADDRESS_FIELDS, PERMANENT_ADDRESS_FIELDS, composeAddress, composePermanent, foldedAll, validateAddress, validatePermanent } from './addressFields';
 import { classNoOf } from './promotionLogic';
 import { HOSTEL_BLOCKS } from './studentData';
 
@@ -189,7 +189,7 @@ export function buildStudentSections(lookups: StudentFormLookups, values: FormVa
       nav: 'Address',
       fields: [
         ...ADDRESS_FIELDS,
-        { key: 'permanentAddress', label: 'Permanent Address', type: 'textarea' },
+        ...PERMANENT_ADDRESS_FIELDS,
       ],
     },
     {
@@ -343,7 +343,7 @@ export function studentToValues(s?: StudentRecord, backend?: BackendStudent): Fo
       guardianAddress: g && g.relation !== 'father' && g.relation !== 'mother' ? g.addressLine1 ?? '' : '',
       addressLine1: backend.addressLine1 ?? '',
       pincode: backend.postalCode ?? '',
-      permanentAddress: backend.addressLine2 ?? '',
+      permAddressLine1: backend.addressLine2 ?? '',
       academicYear: snapshot<AcademicYearRecord>('academicYears').find((y) => y.current)?.name ?? '',
       nationality: 'Indian',
       conditionStatus: 'Good',
@@ -373,6 +373,7 @@ export function studentToValues(s?: StudentRecord, backend?: BackendStudent): Fo
       case 'fatherName': raw = s?.parentName; break;
       case 'fatherPhone': raw = s?.parentPhone; break;
       // A record saved before the address was split keeps its single address in Address Line 1.
+      case 'permAddressLine1': raw = s?.permAddressLine1 ?? (s?.permCity || s?.permDistrict || s?.permState || s?.permPincode ? '' : s?.permanentAddress); break;
       case 'addressLine1': raw = s?.addressLine1 ?? (s?.city || s?.district || s?.state || s?.pincode ? '' : s?.address); break;
       case 'hasSibling': raw = s ? ((s.siblingIds?.length ?? 0) > 0 ? 'Yes' : 'No') : 'No'; break;
       case 'birthCertificate': raw = doc('Birth Certificate'); break;
@@ -465,7 +466,7 @@ export function validateStudent(
   }
 
   Object.assign(e, validateAddress(v, foldedAll));
-  if (t('permanentAddress').length > 200) e.permanentAddress = 'Permanent address must be 200 characters or less';
+  Object.assign(e, validatePermanent(v));
 
   const siblings: string[] = (Array.isArray(v.siblingIds) ? (v.siblingIds as string[]) : []).filter(Boolean);
   if (t('hasSibling') === 'Yes') {
@@ -545,7 +546,8 @@ export function buildCreateStudentPayload(v: FormValues, lookups: StudentFormLoo
   // The backend has no city / district / state / country columns, so they travel inside address line 1 (see addressFields.ts).
   if (foldedAll(v)) payload.addressLine1 = foldedAll(v).slice(0, 200);
   if (t('pincode')) payload.postalCode = t('pincode');
-  if (optText(v.permanentAddress)) payload.addressLine2 = optText(v.permanentAddress)!.slice(0, 200);
+  // The backend has no separate parts for the permanent address either, so it is sent as one line in address line 2.
+  if (composePermanent(v)) payload.addressLine2 = composePermanent(v).slice(0, 200);
 
   if (LEFT_STATUSES.has(status)) {
     payload.leftOn = todayISO();
@@ -572,7 +574,7 @@ export function buildUpdateStudentPayload(v: FormValues, lookups: StudentFormLoo
     motherOccupation: optText(v.motherOccupation) ?? null,
     addressLine1: foldedAll(v).slice(0, 200) || null,
     postalCode: t('pincode') || null,
-    addressLine2: optText(v.permanentAddress)?.slice(0, 200) ?? null,
+    addressLine2: composePermanent(v).slice(0, 200) || null,
   };
 }
 
@@ -682,7 +684,14 @@ function toLocalRecord(
     guardianOccupation: guardianOn ? t('guardianOccupation') : '',
     guardianAddress: guardianOn ? t('guardianAddress') : '',
     siblingIds,
-    permanentAddress: backendStudent.addressLine2 ?? t('permanentAddress'),
+    permanentAddress: composePermanent(v) || backendStudent.addressLine2 || '',
+    permAddressLine1: t('permAddressLine1'),
+    permAddressLine2: t('permAddressLine2'),
+    permCity: t('permCity'),
+    permDistrict: t('permDistrict'),
+    permState: t('permState'),
+    permCountry: t('permCountry'),
+    permPincode: t('permPincode'),
     hostelName: t('hostelName'),
     hostelRoom: t('hostelName') ? t('hostelRoom') : '',
     previousSchoolAddress: t('previousSchoolAddress'),
