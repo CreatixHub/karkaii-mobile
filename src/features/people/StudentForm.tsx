@@ -1,3 +1,14 @@
+import {
+  captureDocumentSession,
+  assertDocumentSession,
+} from '@/services/api/studentDocumentSession';
+import { API_URL } from '@/config/env';
+
+import {
+  studentDocumentsApi,
+  type SelectedStudentDocument,
+} from '@/services/api/studentDocumentsApi';
+
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, ScrollView, Text, View } from 'react-native';
 import { useLocalSearchParams, useRouter, type Href } from 'expo-router';
@@ -134,6 +145,17 @@ export function StudentForm({ breadcrumb }: { breadcrumb: string }) {
   const [open, setOpen] = useState<Record<string, boolean>>({ personal: true });
   const [draftAt, setDraftAt] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const savingRef = useRef(false);
+
+  const [selectedDocuments, setSelectedDocuments] = useState<
+    Partial<Record<
+      'birthCertificate' | 'transferCertificate',
+      SelectedStudentDocument
+    >>
+  >({});
+
+  const [pickingDocument, setPickingDocument] = useState(false);
+  const pickingDocumentRef = useRef(false);
 
   const admissionTouched = useRef(false);
   const draftRestored = useRef(false);
@@ -297,7 +319,31 @@ export function StudentForm({ breadcrumb }: { breadcrumb: string }) {
   };
 
   const submit = async () => {
-    if (submitting) return;
+    if (savingRef.current || submitting || pickingDocumentRef.current) return;
+
+    const documents = [
+      {
+        type: 'birth_certificate' as const,
+        file: selectedDocuments.birthCertificate,
+      },
+      {
+        type: 'transfer_certificate' as const,
+        file: selectedDocuments.transferCertificate,
+      },
+    ];
+
+    const hasDocuments = documents.some((item) => !!item.file); console.log("[CERTIFICATE] Selected:", documents.filter(d => !!d.file).map(d => d.type));
+
+    if (hasDocuments && !/^https:\/\//i.test(API_URL) && !(__DEV__ && /^http:\/\/10\.162\.231\.55:5000\/?$/.test(API_URL))) {
+      toast('Certificate uploads require a secure HTTPS connection.', 'error');
+      return;
+    }
+
+    if (hasDocuments && typeof id === 'string' &&
+        String(remoteStudent?.id ?? '') !== id) {
+      toast('Wait for the student record to load.', 'error');
+      return;
+    }
     const found: Record<string, string> = { ...validateFields(allFields, values), ...validateStudent(values, editTarget, lookups) };
     setErrors(found);
     if (Object.keys(found).length) {
@@ -306,20 +352,86 @@ export function StudentForm({ breadcrumb }: { breadcrumb: string }) {
       return;
     }
 
+    savingRef.current = true;
     setSubmitting(true);
+
+    let savedStudentId: string | null = null;
+    let writeStarted = false;
+    let session: Awaited<ReturnType<typeof captureDocumentSession>> | undefined;
+
     try {
-      const { student, created, notes } = await saveStudent(values, editTarget, user?.name ?? 'Admin Office', lookups);
+      session = hasDocuments
+        ? await captureDocumentSession()
+        : undefined;
+
+      console.log("[CERTIFICATE] Session check completed"); writeStarted = true;
+
+      const { student, created, notes } = await saveStudent(
+        values,
+        editTarget,
+        user?.name ?? 'Admin Office',
+        lookups,
+        {
+          skipLocalDocuments: true,
+          session,
+          onBackendSaved: (record) => {
+            savedStudentId = String(record.id); console.log("[CERTIFICATE] Student saved:", savedStudentId);
+          },
+        },
+      );
+
+      if (session) {
+        const studentId = String(savedStudentId ?? '');
+
+        if (!/^[1-9]\d*$/.test(studentId)) {
+          throw new Error('Invalid saved student ID.');
+        }
+
+        for (const item of documents) {
+          if (!item.file) continue;
+
+          await assertDocumentSession(session);
+
+          console.log("[CERTIFICATE] Upload starting:", item.type); const uploaded = await studentDocumentsApi.uploadFile(
+            item.file,
+            session,
+          );
+
+          console.log("[CERTIFICATE] File uploaded:", uploaded.id); await studentDocumentsApi.linkDocument(
+            studentId,
+            uploaded.id,
+            item.type,
+            session,
+          );
+        }
+
+        await assertDocumentSession(session);
+      }
       if (created) await clearStudentDraft();
       toast(`${student.name} ${created ? 'added' : 'updated'}${notes.length ? ` · ${notes.join(' · ')}` : ''}`);
       router.replace(`/people/student-profile?id=${student.id}` as Href);
     } catch (err) {
-      const { message, fieldErrors } = extractApiErrors(err);
+      const { message, fieldErrors } = extractApiErrors(err); console.log("[CERTIFICATE] Failed:", err instanceof Error ? err.name : "Unknown error"); console.log("[CERTIFICATE] Error message:", message);
+
+      if (hasDocuments && writeStarted) {
+        toast(
+          savedStudentId
+            ? `Student saved. Certificate upload or another operation failed: ${message}`
+            : `Save result uncertain. Check the student list: ${message}`,
+          'error',
+        );
+
+        // Leave the creation form to avoid creating a duplicate.
+        router.replace('/people/students' as Href);
+        return;
+      }
       if (Object.keys(fieldErrors).length) {
         setErrors((cur) => ({ ...cur, ...fieldErrors }));
         openErrorSections(fieldErrors);
       }
       toast(message, 'error');
     } finally {
+      savingRef.current = false;
       setSubmitting(false);
     }
   };
@@ -344,6 +456,105 @@ export function StudentForm({ breadcrumb }: { breadcrumb: string }) {
   const cancel = () => (router.canGoBack() ? router.back() : router.replace('/people/students' as Href));
 
   /** Consecutive ordinary fields go to the shared form renderer; choice fields get a row of buttons. */
+  const selectStudentDocument = async (
+    field: 'birthCertificate' | 'transferCertificate'
+  ) => {
+    if (submitting || pickingDocumentRef.current) return;
+
+    pickingDocumentRef.current = true;
+    setPickingDocument(true);
+
+    try {
+      const document = await studentDocumentsApi.pickDocument();
+
+      if (!document) return;
+
+      setSelectedDocuments((previous) => ({
+        ...previous,
+        [field]: document,
+      }));
+
+      toast('Document selected. It will upload when you save.', 'info');
+    } catch (error) {
+      toast(
+        error instanceof Error
+          ? error.message
+          : 'Unable to select document.',
+        'error'
+      );
+    } finally {
+      pickingDocumentRef.current = false;
+      setPickingDocument(false);
+    }
+  };
+
+  const renderDocumentPicker = (
+    field: 'birthCertificate' | 'transferCertificate',
+    label: string
+  ) => {
+    const document = selectedDocuments[field];
+
+    return (
+      <View key={field} style={{ marginTop: 12, gap: 8 }}>
+        <Text style={{ fontSize: 14, fontWeight: '600' }}>
+          {label}
+        </Text>
+
+        <Pressable
+          disabled={submitting || pickingDocument}
+          onPress={() => selectStudentDocument(field)}
+          style={{
+            borderWidth: 1,
+            borderColor: '#CBD5E1',
+            borderRadius: 10,
+            borderStyle: 'dashed',
+            padding: 16,
+            alignItems: 'center',
+            gap: 6,
+            opacity: submitting || pickingDocument ? 0.5 : 1,
+          }}
+        >
+          <Feather name="upload" size={24} color="#2563EB" />
+
+          <Text style={{ color: '#2563EB', fontWeight: '600' }}>
+            {document ? 'Change Document' : `Upload ${label}`}
+          </Text>
+
+          <Text style={{ color: '#64748B', fontSize: 12 }}>
+            PDF, JPG, PNG - Max 5 MB
+          </Text>
+        </Pressable>
+
+        {document ? (
+          <View style={{ gap: 6, padding: 8 }}>
+            <Text style={{ fontWeight: '500' }}>
+              {document.name}
+            </Text>
+
+            <Text style={{ color: '#64748B', fontSize: 12 }}>
+              {(document.size / 1024).toFixed(1)} KB - Selected
+            </Text>
+
+            <Pressable
+              disabled={submitting || pickingDocument}
+              onPress={() => {
+                setSelectedDocuments((previous) => {
+                  const next = { ...previous };
+                  delete next[field];
+                  return next;
+                });
+              }}
+            >
+              <Text style={{ color: '#DC2626' }}>
+                Remove document
+              </Text>
+            </Pressable>
+          </View>
+        ) : null}
+      </View>
+    );
+  };
+
   const renderFields = (fields: FieldDef[]) => {
     const out: React.ReactNode[] = [];
     let run: FieldDef[] = [];
@@ -415,7 +626,18 @@ export function StudentForm({ breadcrumb }: { breadcrumb: string }) {
                     </Pressable>
                     {expanded ? (
                       <View className="mt-3">
-                        {renderFields(section.fields)}
+                        {section.key === 'documents' ? (
+                          <View style={{ gap: 12 }}>
+                            {renderDocumentPicker(
+                              'birthCertificate',
+                              'Birth Certificate'
+                            )}
+                            {renderDocumentPicker(
+                              'transferCertificate',
+                              'Transfer Certificate'
+                            )}
+                          </View>
+                        ) : renderFields(section.fields)}
                         {section.key === 'siblings' && values.hasSibling === 'Yes' ? (
                           <Siblings
                             ids={Array.isArray(values.siblingIds) ? values.siblingIds : []}
