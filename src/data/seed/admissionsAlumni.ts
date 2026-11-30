@@ -41,6 +41,14 @@ export interface AdmissionRecord extends Entity {
   nationality: string;
   motherTongue: string;
   address: string;
+  // The address in parts, filled by the Admission form (`address` holds them as one line).
+  addressLine1?: string;
+  addressLine2?: string;
+  city?: string;
+  district?: string;
+  state?: string;
+  country?: string;
+  pincode?: string;
   // academic
   classId: string;
   sectionPref: string;

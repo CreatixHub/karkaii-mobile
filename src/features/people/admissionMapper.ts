@@ -1,5 +1,6 @@
 ﻿import type { FormValues } from '@/features/engine/types';
 import type { AdmissionInput } from '@/services/api/admissionApi';
+import { foldedRest, validateAddress } from './addressFields';
 
 const SOURCE_MAP: Record<string, AdmissionInput['source']> = {
   'Walk-in': 'walk_in',
@@ -48,7 +49,10 @@ export function toApiAdmission(
     guardianPhone: clean(values.parentPhone),
     guardianEmail: optional(values.parentEmail),
 
-    addressLine1: optional(values.address),
+    addressLine1: optional(values.addressLine1),
+    // The backend has no city / district / state / country columns, so they travel with address line 2.
+    addressLine2: optional(foldedRest(values)),
+    postalCode: optional(values.pincode),
 
     previousSchool: optional(values.previousSchool),
     previousClass: optional(values.lastClass),
@@ -76,8 +80,9 @@ export function toApiAdmission(
     throw new Error('Complete all required admission fields');
   }
 
-  if ((input.addressLine1?.length ?? 0) > 200) {
-    throw new Error('Address must not exceed 200 characters');
+  const addressProblem = Object.values(validateAddress(values, foldedRest))[0];
+  if (addressProblem) {
+    throw new Error(addressProblem);
   }
 
   return input;
