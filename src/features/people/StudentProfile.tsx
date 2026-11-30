@@ -7,6 +7,7 @@ import { Button, Card, EmptyState, Pill } from '@/ui/basics';
 import { SegmentedTabs, SummaryStrip } from '@/ui/ListChrome';
 import { useToast } from '@/ui/Toast';
 import type { Tone } from '@/ui/tone';
+import { StudentAvatar } from './StudentAvatar';
 import { StudentPicker } from './StudentPicker';
 import { PANES, PROFILE_TABS, type TabKey } from './StudentProfileTabs';
 import { useStudentProfile } from './useStudentProfile';
@@ -118,7 +119,10 @@ export function StudentProfile({ breadcrumb }: { breadcrumb: string }) {
           locked={locked}
         />
         <Card>
-          <View className="flex-row items-start justify-between">
+          <View className="flex-row items-start">
+            <View className="mr-3">
+              <StudentAvatar name={student.name} photoFileId={student.photoFileId} own={role === 'student'} userId={String(user?.id ?? '')} />
+            </View>
             <View className="flex-1 pr-2">
               <Text className="text-lg font-extrabold text-[#1b2240] dark:text-[#EFEFF2]">{student.name}</Text>
               <Text className="mt-0.5 text-xs text-slate-500 dark:text-[#a29fb0]">{subtitle || 'Student record'}</Text>

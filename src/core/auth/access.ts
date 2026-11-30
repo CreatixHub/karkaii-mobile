@@ -60,6 +60,17 @@ const MODULE_ACCESS: Record<string, RoleKey[]> = {
   // Teachers, Staff, Users, Assets and School Strength Report have no entry: admin only.
 };
 
+/**
+ * Single pages a role may open even though it may not open the module they sit in. A student sees their own profile and a
+ * parent their children's, without getting the Students list, Add Student or Admissions (the data they may see is limited
+ * by the server: /api/students/me for a student, the linked children for a parent).
+ */
+const PAGE_ACCESS: Record<string, RoleKey[]> = {
+  'student-profile': ['student', 'parent'],
+};
+
+const pageOpenForRole = (role: RoleKey, pageKey: string) => PAGE_ACCESS[pageKey]?.includes(role) ?? false;
+
 /** Which dashboards each role may open (frontend: dashboardLinkAllowed). */
 export function dashboardAllowed(pageKey: string, role: RoleKey): boolean {
   if (role === 'admin') return true;
@@ -88,7 +99,8 @@ export function canOpenPage(role: RoleKey | null | undefined, sectionKey: string
   if (sectionKey === 'dashboard') return dashboardAllowed(pageKey, role);
   const section = MENU.find((s) => s.key === sectionKey);
   const module = section?.modules.find((m) => m.pages.some((pg) => pg.key === pageKey));
-  return module ? canOpenModule(role, module.label) : false;
+  if (!module) return false;
+  return canOpenModule(role, module.label) || pageOpenForRole(role, pageKey);
 }
 
 /** Add / edit / delete allowed? Students and parents can only look. */
@@ -108,6 +120,10 @@ export function visibleMenu(role: RoleKey | null | undefined): SectionDef[] {
         if (pages.length) modules.push({ ...module, pages });
       } else if (canOpenModule(role, module.label)) {
         modules.push(module);
+      } else {
+        // Not allowed to open the module, but maybe one page of it (e.g. a student's own Student Profile).
+        const pages = module.pages.filter((pg) => pageOpenForRole(role, pg.key));
+        if (pages.length) modules.push({ ...module, pages });
       }
     }
     if (modules.length) out.push({ ...section, modules });
