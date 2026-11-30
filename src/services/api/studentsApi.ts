@@ -320,7 +320,7 @@ const BACKEND_TO_FORM_FIELD: Record<string, string> = {
   motherOccupation: 'motherOccupation',
   addressLine1: 'addressLine1',
   postalCode: 'pincode',
-  addressLine2: 'permanentAddress',
+  addressLine2: 'permAddressLine1',
   status: 'status',
   leftOn: 'status',
   'guardian.fullName': 'guardianName',

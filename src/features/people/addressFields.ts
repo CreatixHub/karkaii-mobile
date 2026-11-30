@@ -37,6 +37,27 @@ export function hasAddress(v: FormValues): boolean {
   return ['addressLine1', 'addressLine2', 'city', 'district', 'state', 'pincode'].some((k) => t(v, k)) || (t(v, 'country') !== '' && t(v, 'country') !== 'India');
 }
 
+/* ------------------------- Permanent address (Add Student only) ------------------------- */
+
+/** Permanent address field keys: the same seven parts with a "perm" prefix (permAddressLine1, permCity, ...). */
+export const PERM_KEYS = ADDRESS_KEYS.map((k) => 'perm' + k.charAt(0).toUpperCase() + k.slice(1));
+const permKey = (k: string) => 'perm' + k.charAt(0).toUpperCase() + k.slice(1);
+
+/** The seven fields for the permanent address (same labels, placeholders and rules as the current address). */
+export const PERMANENT_ADDRESS_FIELDS: FieldDef[] = ADDRESS_FIELDS.map((f, i) => ({ ...f, key: permKey(f.key), ...(i === 0 ? { section: 'Permanent Address' } : {}) }));
+
+/** The permanent address parts as plain address keys, so the shared helpers can be reused. */
+const asPlain = (v: FormValues): FormValues => Object.fromEntries(ADDRESS_KEYS.map((k) => [k, v[permKey(k)]]));
+
+/** The whole permanent address as one line (the backend stores it in the student's `addressLine2`, which has no separate parts). */
+export const composePermanent = (v: FormValues) => composeAddress(asPlain(v));
+
+/** Rules for the permanent address fields; errors come back against the permanent field keys. */
+export function validatePermanent(v: FormValues): Record<string, string> {
+  const errors = validateAddress(asPlain(v), composeAddress);
+  return Object.fromEntries(Object.entries(errors).map(([k, m]) => [permKey(k), m.replace('Address Line 1 is required when other address details', 'Address Line 1 is required when other permanent address details')]));
+}
+
 const POSTAL = /^[A-Za-z0-9][A-Za-z0-9 -]{1,10}[A-Za-z0-9]$/;
 
 /**
