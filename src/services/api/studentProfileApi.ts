@@ -26,6 +26,7 @@ export interface ProfileGuardian {
 
 export interface ProfileDocument {
   id: string;
+  fileId: string;
   documentType: string;
   documentNo: string;
   issuedOn: string;
@@ -312,6 +313,7 @@ function normalizeDocuments(raw: unknown): ProfileDocument[] {
     const d = (item ?? {}) as Loose;
     return {
       id: str(d.id) || `doc-${idx}`,
+      fileId: str(d.fileId),
       documentType: str(d.documentType) || 'Document',
       documentNo: str(d.documentNo),
       issuedOn: str(d.issuedOn).slice(0, 10),
