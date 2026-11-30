@@ -28,9 +28,11 @@ import {
   type BackendStudent,
   type StudentFormLookups,
 } from '@/services/api/studentsApi';
+import { studentPhotoUploadApi, type SelectedStudentPhoto } from '@/services/api/studentPhotoUploadApi';
 import { Button, Card, EmptyState } from '@/ui/basics';
 import { SelectField, type Option } from '@/ui/Fields';
 import { useToast } from '@/ui/Toast';
+import { StudentPhotoField } from './StudentPhotoField';
 import {
   CHOICE_FIELDS,
   buildStudentSections,
@@ -156,6 +158,12 @@ export function StudentForm({ breadcrumb }: { breadcrumb: string }) {
 
   const [pickingDocument, setPickingDocument] = useState(false);
   const pickingDocumentRef = useRef(false);
+
+  // The student photo: chosen here, uploaded when the form is saved. `uploadedPhoto` remembers the file id once it has
+  // been uploaded, so a retry after a failed save does not upload the same picture twice.
+  const [photo, setPhoto] = useState<SelectedStudentPhoto | null>(null);
+  const [pickingPhoto, setPickingPhoto] = useState(false);
+  const uploadedPhoto = useRef<{ uri: string; id: string } | null>(null);
 
   const admissionTouched = useRef(false);
   const draftRestored = useRef(false);
@@ -360,6 +368,16 @@ export function StudentForm({ breadcrumb }: { breadcrumb: string }) {
     let session: Awaited<ReturnType<typeof captureDocumentSession>> | undefined;
 
     try {
+      // 1. Upload the chosen photo first: the student is saved with its file id.
+      let photoFileId = '';
+      if (photo) {
+        if (uploadedPhoto.current?.uri === photo.uri) photoFileId = uploadedPhoto.current.id;
+        else {
+          photoFileId = await studentPhotoUploadApi.upload(photo);
+          uploadedPhoto.current = { uri: photo.uri, id: photoFileId };
+        }
+      }
+
       session = hasDocuments
         ? await captureDocumentSession()
         : undefined;
@@ -367,7 +385,7 @@ export function StudentForm({ breadcrumb }: { breadcrumb: string }) {
       console.log("[CERTIFICATE] Session check completed"); writeStarted = true;
 
       const { student, created, notes } = await saveStudent(
-        values,
+        photoFileId ? { ...values, photoFileId } : values,
         editTarget,
         user?.name ?? 'Admin Office',
         lookups,
@@ -454,6 +472,22 @@ export function StudentForm({ breadcrumb }: { breadcrumb: string }) {
   };
 
   const cancel = () => (router.canGoBack() ? router.back() : router.replace('/people/students' as Href));
+
+  const selectStudentPhoto = async () => {
+    if (submitting || pickingPhoto) return;
+    setPickingPhoto(true);
+    try {
+      const chosen = await studentPhotoUploadApi.pick();
+      if (chosen) {
+        setPhoto(chosen);
+        toast('Photo selected. It will upload when you save.', 'info');
+      }
+    } catch (error) {
+      toast(error instanceof Error ? error.message : 'Unable to select the photo.', 'error');
+    } finally {
+      setPickingPhoto(false);
+    }
+  };
 
   /** Consecutive ordinary fields go to the shared form renderer; choice fields get a row of buttons. */
   const selectStudentDocument = async (
@@ -626,6 +660,17 @@ export function StudentForm({ breadcrumb }: { breadcrumb: string }) {
                     </Pressable>
                     {expanded ? (
                       <View className="mt-3">
+                        {section.key === 'personal' ? (
+                          <StudentPhotoField
+                            photo={photo}
+                            existingFileId={String(remoteStudent?.photoFileId ?? existing?.photoFileId ?? '')}
+                            name={[values.firstName, values.lastName].filter(Boolean).join(' ')}
+                            userId={String(user?.id ?? '')}
+                            disabled={submitting || pickingPhoto}
+                            onPick={selectStudentPhoto}
+                            onRemove={() => setPhoto(null)}
+                          />
+                        ) : null}
                         {section.key === 'documents' ? (
                           <View style={{ gap: 12 }}>
                             {renderDocumentPicker(

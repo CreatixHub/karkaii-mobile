@@ -330,6 +330,7 @@ export function studentToValues(s?: StudentRecord, backend?: BackendStudent): Fo
       gender: genderLabel,
       dob: backend.dob,
       bloodGroup: backend.bloodGroup ?? '',
+      photoFileId: backend.photoFileId ? String(backend.photoFileId) : '',
       house: backend.studentHouseId ? String(backend.studentHouseId) : '',
       category: backend.socialCategory ?? '',
       fatherName: backend.fatherName ?? '',
@@ -551,6 +552,9 @@ export function buildCreateStudentPayload(v: FormValues, lookups: StudentFormLoo
   // The backend has no city / district / state / country columns, so they travel inside address line 1 (see addressFields.ts).
   if (foldedAll(v)) payload.addressLine1 = foldedAll(v).slice(0, 200);
   if (t('pincode')) payload.postalCode = t('pincode');
+  // The uploaded photo (a file id from POST /api/files?purpose=student_photo). Left out when there is none, so saving
+  // an edit without choosing a new photo keeps the one already on the student.
+  if (/^[1-9]\d*$/.test(t('photoFileId'))) payload.photoFileId = t('photoFileId');
   // The backend has no separate parts for the permanent address either, so it is sent as one line in address line 2.
   if (composePermanent(v)) payload.addressLine2 = composePermanent(v).slice(0, 200);
 
@@ -652,6 +656,7 @@ function toLocalRecord(
     parentPhone: t('fatherPhone') || backendStudent.fatherPhone || '',
     email: t('email'),
     bloodGroup: backendStudent.bloodGroup ?? t('bloodGroup'),
+    photoFileId: backendStudent.photoFileId ? String(backendStudent.photoFileId) : t('photoFileId') || existing?.photoFileId || '',
     address: composeAddress(v) || [backendStudent.addressLine1, backendStudent.postalCode].filter(Boolean).join(', '),
     addressLine1: t('addressLine1'),
     addressLine2: t('addressLine2'),

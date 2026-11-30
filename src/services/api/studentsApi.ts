@@ -134,6 +134,7 @@ export interface BackendStudent {
   addressLine1?: string | null;
   addressLine2?: string | null;
   postalCode?: string | null;
+  photoFileId?: string | null;
   studentHouseId?: string | null;
   houseName?: string | null;
   className?: string | null;
@@ -164,6 +165,7 @@ export interface CreateStudentPayload {
   addressLine1?: string | null;
   addressLine2?: string | null;
   postalCode?: string | null;
+  photoFileId?: string | null;
   studentHouseId?: string | null;
   admittedOn?: string;
   status?: BackendStudentStatus;

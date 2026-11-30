@@ -47,6 +47,8 @@ export interface StudentRecord extends Entity {
   parentPhone: string;
   email: string;
   bloodGroup: string;
+  /** The student's uploaded photo (a file id on the school server), when there is one. */
+  photoFileId?: string;
   address: string;
   transport: boolean;
   hostel: boolean;
