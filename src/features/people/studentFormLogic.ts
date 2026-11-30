@@ -23,6 +23,7 @@ import {
   type UpdateStudentPayload,
 } from '@/services/api/studentsApi';
 import type { Option } from '@/ui/Fields';
+import { ADDRESS_FIELDS, PERMANENT_ADDRESS_FIELDS, composeAddress, composePermanent, foldedAll, validateAddress, validatePermanent } from './addressFields';
 import { classNoOf } from './promotionLogic';
 import { HOSTEL_BLOCKS } from './studentData';
 
@@ -165,7 +166,6 @@ export function buildStudentSections(lookups: StudentFormLookups, values: FormVa
         { key: 'fatherPhone', label: 'Phone Number', type: 'phone', required: true },
         { key: 'fatherOccupation', label: 'Father Occupation', type: 'text' },
         { key: 'motherName', label: 'Mother Name', type: 'text', section: 'Mother’s Info' },
-        { key: 'motherEmail', label: 'Email', type: 'email' },
         { key: 'motherPhone', label: 'Phone Number', type: 'phone' },
         { key: 'motherOccupation', label: 'Mother Occupation', type: 'text' },
         { key: 'guardianType', label: 'If Guardian Is', type: 'select', options: [...GUARDIAN_TYPES], default: 'Parents', section: 'Guardian Details' },
@@ -188,8 +188,8 @@ export function buildStudentSections(lookups: StudentFormLookups, values: FormVa
       title: 'Address',
       nav: 'Address',
       fields: [
-        { key: 'address', label: 'Current Address', type: 'textarea', placeholder: 'Enter Current Address' },
-        { key: 'permanentAddress', label: 'Permanent Address', type: 'textarea' },
+        ...ADDRESS_FIELDS,
+        ...PERMANENT_ADDRESS_FIELDS,
       ],
     },
     {
@@ -332,7 +332,6 @@ export function studentToValues(s?: StudentRecord, backend?: BackendStudent): Fo
       fatherPhone: backend.fatherPhone ?? '',
       fatherOccupation: backend.fatherOccupation ?? '',
       motherName: backend.motherName ?? '',
-      motherEmail: backend.motherEmail ?? '',
       motherPhone: backend.motherPhone ?? '',
       motherOccupation: backend.motherOccupation ?? '',
       guardianType: g && g.relation !== 'father' && g.relation !== 'mother' ? (g.relation === 'other' ? 'Others' : 'Guardian') : 'Parents',
@@ -342,8 +341,9 @@ export function studentToValues(s?: StudentRecord, backend?: BackendStudent): Fo
       guardianEmail: g && g.relation !== 'father' && g.relation !== 'mother' ? g.email ?? '' : '',
       guardianOccupation: g && g.relation !== 'father' && g.relation !== 'mother' ? g.occupation ?? '' : '',
       guardianAddress: g && g.relation !== 'father' && g.relation !== 'mother' ? g.addressLine1 ?? '' : '',
-      address: backend.addressLine1 ?? '',
-      permanentAddress: backend.addressLine2 ?? '',
+      addressLine1: backend.addressLine1 ?? '',
+      pincode: backend.postalCode ?? '',
+      permAddressLine1: backend.addressLine2 ?? '',
       academicYear: snapshot<AcademicYearRecord>('academicYears').find((y) => y.current)?.name ?? '',
       nationality: 'Indian',
       conditionStatus: 'Good',
@@ -372,6 +372,9 @@ export function studentToValues(s?: StudentRecord, backend?: BackendStudent): Fo
       case 'lastName': raw = rest.join(' '); break;
       case 'fatherName': raw = s?.parentName; break;
       case 'fatherPhone': raw = s?.parentPhone; break;
+      // A record saved before the address was split keeps its single address in Address Line 1.
+      case 'permAddressLine1': raw = s?.permAddressLine1 ?? (s?.permCity || s?.permDistrict || s?.permState || s?.permPincode ? '' : s?.permanentAddress); break;
+      case 'addressLine1': raw = s?.addressLine1 ?? (s?.city || s?.district || s?.state || s?.pincode ? '' : s?.address); break;
       case 'hasSibling': raw = s ? ((s.siblingIds?.length ?? 0) > 0 ? 'Yes' : 'No') : 'No'; break;
       case 'birthCertificate': raw = doc('Birth Certificate'); break;
       case 'transferCertificate': raw = doc('Transfer Certificate'); break;
@@ -453,7 +456,7 @@ export function validateStudent(
   for (const [k, label] of [['phone', 'Primary contact number'], ['fatherPhone', 'Phone number'], ['motherPhone', 'Phone number'], ['guardianPhone', 'Phone number'], ['emergencyPhone', 'Emergency phone']] as const) {
     if (t(k) && !phoneOk(t(k))) e[k] = `${label} needs 10–20 digits/characters`;
   }
-  for (const k of ['email', 'fatherEmail', 'motherEmail', 'guardianEmail']) {
+  for (const k of ['email', 'fatherEmail', 'guardianEmail']) {
     if (t(k) && !EMAIL.test(t(k))) e[k] = 'Enter a valid email address';
   }
 
@@ -462,8 +465,8 @@ export function validateStudent(
     if (!t('guardianPhone')) e.guardianPhone = `Add the ${t('guardianType').toLowerCase()}’s phone number`;
   }
 
-  if (t('address').length > 200) e.address = 'Current address must be 200 characters or less';
-  if (t('permanentAddress').length > 200) e.permanentAddress = 'Permanent address must be 200 characters or less';
+  Object.assign(e, validateAddress(v, foldedAll));
+  Object.assign(e, validatePermanent(v));
 
   const siblings: string[] = (Array.isArray(v.siblingIds) ? (v.siblingIds as string[]) : []).filter(Boolean);
   if (t('hasSibling') === 'Yes') {
@@ -538,11 +541,13 @@ export function buildCreateStudentPayload(v: FormValues, lookups: StudentFormLoo
 
   if (optText(v.motherName)) payload.motherName = optText(v.motherName);
   if (optText(v.motherPhone)) payload.motherPhone = optText(v.motherPhone);
-  if (optText(v.motherEmail)) payload.motherEmail = optText(v.motherEmail);
   if (optText(v.motherOccupation)) payload.motherOccupation = optText(v.motherOccupation);
 
-  if (optText(v.address)) payload.addressLine1 = optText(v.address)!.slice(0, 200);
-  if (optText(v.permanentAddress)) payload.addressLine2 = optText(v.permanentAddress)!.slice(0, 200);
+  // The backend has no city / district / state / country columns, so they travel inside address line 1 (see addressFields.ts).
+  if (foldedAll(v)) payload.addressLine1 = foldedAll(v).slice(0, 200);
+  if (t('pincode')) payload.postalCode = t('pincode');
+  // The backend has no separate parts for the permanent address either, so it is sent as one line in address line 2.
+  if (composePermanent(v)) payload.addressLine2 = composePermanent(v).slice(0, 200);
 
   if (LEFT_STATUSES.has(status)) {
     payload.leftOn = todayISO();
@@ -566,10 +571,10 @@ export function buildUpdateStudentPayload(v: FormValues, lookups: StudentFormLoo
     fatherOccupation: optText(v.fatherOccupation) ?? null,
     motherName: optText(v.motherName) ?? null,
     motherPhone: optText(v.motherPhone) ?? null,
-    motherEmail: optText(v.motherEmail) ?? null,
     motherOccupation: optText(v.motherOccupation) ?? null,
-    addressLine1: optText(v.address)?.slice(0, 200) ?? null,
-    addressLine2: optText(v.permanentAddress)?.slice(0, 200) ?? null,
+    addressLine1: foldedAll(v).slice(0, 200) || null,
+    postalCode: t('pincode') || null,
+    addressLine2: composePermanent(v).slice(0, 200) || null,
   };
 }
 
@@ -642,7 +647,14 @@ function toLocalRecord(
     parentPhone: t('fatherPhone') || backendStudent.fatherPhone || '',
     email: t('email'),
     bloodGroup: backendStudent.bloodGroup ?? t('bloodGroup'),
-    address: backendStudent.addressLine1 ?? t('address'),
+    address: composeAddress(v) || [backendStudent.addressLine1, backendStudent.postalCode].filter(Boolean).join(', '),
+    addressLine1: t('addressLine1'),
+    addressLine2: t('addressLine2'),
+    city: t('city'),
+    district: t('district'),
+    state: t('state'),
+    country: t('country'),
+    pincode: t('pincode'),
     transport: !!t('routeId') || (existing?.transport ?? false),
     hostel: !!t('hostelName'),
     scholar: !!v.scholar,
@@ -663,7 +675,6 @@ function toLocalRecord(
     fatherEmail: backendStudent.fatherEmail ?? t('fatherEmail'),
     fatherOccupation: backendStudent.fatherOccupation ?? t('fatherOccupation'),
     motherPhone: backendStudent.motherPhone ?? t('motherPhone'),
-    motherEmail: backendStudent.motherEmail ?? t('motherEmail'),
     motherOccupation: backendStudent.motherOccupation ?? t('motherOccupation'),
     guardianType: (GUARDIAN_TYPES as readonly string[]).includes(t('guardianType')) ? (t('guardianType') as StudentRecord['guardianType']) : 'Parents',
     guardianName: guardianOn ? t('guardianName') : '',
@@ -673,7 +684,14 @@ function toLocalRecord(
     guardianOccupation: guardianOn ? t('guardianOccupation') : '',
     guardianAddress: guardianOn ? t('guardianAddress') : '',
     siblingIds,
-    permanentAddress: backendStudent.addressLine2 ?? t('permanentAddress'),
+    permanentAddress: composePermanent(v) || backendStudent.addressLine2 || '',
+    permAddressLine1: t('permAddressLine1'),
+    permAddressLine2: t('permAddressLine2'),
+    permCity: t('permCity'),
+    permDistrict: t('permDistrict'),
+    permState: t('permState'),
+    permCountry: t('permCountry'),
+    permPincode: t('permPincode'),
     hostelName: t('hostelName'),
     hostelRoom: t('hostelName') ? t('hostelRoom') : '',
     previousSchoolAddress: t('previousSchoolAddress'),
@@ -729,7 +747,7 @@ export async function saveStudent(
               phone: t('fatherPhone').slice(0, 20),
               email: optText(v.fatherEmail) ?? null,
               occupation: optText(v.fatherOccupation)?.slice(0, 100) ?? null,
-              addressLine1: optText(v.address)?.slice(0, 200) ?? null,
+              addressLine1: optText(composeAddress(v))?.slice(0, 200) ?? null,
               isEmergencyContact: true,
             },
             isPrimary: true,
