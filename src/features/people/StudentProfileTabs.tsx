@@ -1,3 +1,16 @@
+import { TextInput } from 'react-native';
+import { ActivityIndicator, Image, Modal } from 'react-native';
+import { useAuth } from '@/hooks/useAuth';
+import { studentDocumentsApi } from '@/services/api/studentDocumentsApi';
+import {
+  studentDocumentContentApi,
+  type RetrievedStudentDocument,
+} from '@/services/api/studentDocumentContentApi';
+import {
+  captureDocumentSession,
+  assertDocumentSession,
+} from '@/services/api/studentDocumentSession';
+
 import React, { useMemo, useState } from 'react';
 import { Linking, Pressable, Text, View } from 'react-native';
 import { Feather } from '@expo/vector-icons';
@@ -624,36 +637,485 @@ const docTone: Record<string, Tone> = {
   rejected: 'danger',
 };
 
-export function DocumentsPane({ profile }: PaneProps) {
+export function DocumentsPane({ profile, staff, onReload }: PaneProps) {
   const docs = profile.student.documents;
+  const { role } = useAuth();
+  const toast = useToast();
+
+  const allowed =
+    staff && (role === 'admin' || String(role) === 'owner');
+
+  const [busy, setBusy] = useState(false);
+  const [preview, setPreview] =
+    useState<RetrievedStudentDocument | null>(null);
+
+  const [decision, setDecision] = useState<{
+    document: (typeof docs)[number];
+    status: 'verified' | 'rejected';
+  } | null>(null);
+
+  const [reason, setReason] = useState('');
+
+  const busyRef = React.useRef(false);
+  const alive = React.useRef(true);
+
+  const previewRef =
+    React.useRef<RetrievedStudentDocument | null>(null);
+
+  const clearPreview = () => {
+    const current = previewRef.current;
+    previewRef.current = null;
+    setPreview(null);
+
+    try {
+      current?.dispose();
+    } catch {
+      console.warn('Certificate cache cleanup failed.');
+    }
+  };
+
+  React.useEffect(() => {
+    alive.current = true;
+
+    return () => {
+      alive.current = false;
+
+      try {
+        previewRef.current?.dispose();
+      } catch {
+        console.warn('Certificate cache cleanup failed.');
+      }
+
+      previewRef.current = null;
+    };
+  }, []);
+
+  const requestDecision = (
+    document: (typeof docs)[number],
+    status: 'verified' | 'rejected'
+  ) => {
+    if (!allowed || busyRef.current) return;
+
+    setReason('');
+    setDecision({ document, status });
+  };
+
+  const submitDecision = async () => {
+    if (!allowed || !decision || busyRef.current) return;
+
+    const selected = decision;
+    const remarks = reason.trim();
+
+    if (selected.status === 'rejected' && !remarks) {
+      toast('Please enter a rejection reason.', 'error');
+      return;
+    }
+
+    if (remarks.length > 500) {
+      toast('Maximum 500 characters allowed.', 'error');
+      return;
+    }
+
+    busyRef.current = true;
+    setBusy(true);
+
+    try {
+      const session = await captureDocumentSession();
+
+      if (!alive.current) return;
+
+      await studentDocumentsApi.verifyDocument(
+        profile.student.id,
+        selected.document.id,
+        selected.document.fileId,
+        selected.status,
+        remarks,
+        session
+      );
+
+      if (!alive.current) return;
+
+      setDecision(null);
+      setReason('');
+
+      toast(
+        selected.status === 'verified'
+          ? 'Certificate verified successfully.'
+          : 'Certificate rejected successfully.'
+      );
+
+      onReload?.();
+    } catch (error) {
+      if (alive.current) {
+        toast(
+          error instanceof Error
+            ? error.message
+            : 'Unable to update certificate status.',
+          'error'
+        );
+
+        setDecision(null);
+        onReload?.();
+      }
+    } finally {
+      busyRef.current = false;
+
+      if (alive.current) {
+        setBusy(false);
+      }
+    }
+  };
+
+  const openDocument = async (
+    document: (typeof docs)[number],
+    mode: 'view' | 'download'
+  ) => {
+    if (!allowed || busyRef.current) return;
+
+    busyRef.current = true;
+    setBusy(true);
+
+    let retrieved: RetrievedStudentDocument | null = null;
+
+    try {
+      const session = await captureDocumentSession();
+
+      const current = await studentDocumentsApi.listDocuments(
+        profile.student.id,
+        session
+      );
+
+      const match = current.find(
+        item => String(item.id) === document.id
+      );
+
+      if (
+        !match ||
+        String(match.fileId) !== document.fileId
+      ) {
+        throw new Error(
+          'Document changed. Refresh the profile and try again.'
+        );
+      }
+
+      if (!alive.current) return;
+
+      retrieved = await studentDocumentContentApi.retrieve(
+        document.fileId,
+        session
+      );
+
+      await assertDocumentSession(session);
+
+      if (!alive.current) return;
+
+      if (
+        mode === 'view' &&
+        retrieved.mimeType.startsWith('image/')
+      ) {
+        clearPreview();
+
+        previewRef.current = retrieved;
+        setPreview(retrieved);
+
+        retrieved = null;
+      } else {
+        await studentDocumentContentApi.share(
+          retrieved,
+          session
+        );
+      }
+    } catch (error) {
+      if (alive.current) {
+        toast(
+          error instanceof Error
+            ? error.message
+            : 'Unable to open certificate.',
+          'error'
+        );
+      }
+    } finally {
+      try {
+        retrieved?.dispose();
+      } catch {
+        console.warn('Certificate cache cleanup failed.');
+      }
+
+      busyRef.current = false;
+
+      if (alive.current) {
+        setBusy(false);
+      }
+    }
+  };
+
   return (
     <View>
       <SummaryStrip
         items={[
-          { label: 'Documents', value: docs.length, tone: 'primary', icon: 'folder' },
-          { label: 'Verified', value: docs.filter((d) => d.verifiedStatus === 'verified').length, tone: 'success', icon: 'check-circle' },
-          { label: 'Pending', value: docs.filter((d) => d.verifiedStatus === 'pending').length, tone: 'warning', icon: 'clock' },
+          {
+            label: 'Documents',
+            value: docs.length,
+            tone: 'primary',
+            icon: 'folder',
+          },
+          {
+            label: 'Verified',
+            value: docs.filter(
+              d => d.verifiedStatus === 'verified'
+            ).length,
+            tone: 'success',
+            icon: 'check-circle',
+          },
+          {
+            label: 'Pending',
+            value: docs.filter(
+              d => d.verifiedStatus === 'pending'
+            ).length,
+            tone: 'warning',
+            icon: 'clock',
+          },
         ]}
       />
+
       <Block title="Documents">
-        {docs.length === 0 ? <Empty text="No documents uploaded." /> : null}
-        {docs.map((d) => (
-          <Item
-            key={d.id}
-            title={humanize(d.documentType)}
-            sub={[
-              d.documentNo ? `No. ${d.documentNo}` : '',
-              d.issuedOn ? `issued ${formatDate(d.issuedOn)}` : '',
-              d.verifiedByName ? `verified by ${d.verifiedByName}` : '',
-            ]
-              .filter(Boolean)
-              .join(' · ')}
-            pill={humanize(d.verifiedStatus)}
-            tone={docTone[d.verifiedStatus] ?? 'neutral'}
-            meta={d.remarks || undefined}
-          />
+        {docs.length === 0 ? (
+          <Empty text="No documents uploaded." />
+        ) : null}
+
+        {docs.map(d => (
+          <View key={d.id} className="mb-3">
+            <Item
+              title={humanize(d.documentType)}
+              sub={[
+                d.documentNo ? `No. ${d.documentNo}` : '',
+                d.issuedOn
+                  ? `issued ${formatDate(d.issuedOn)}`
+                  : '',
+                d.verifiedByName
+                  ? `verified by ${d.verifiedByName}`
+                  : '',
+              ].filter(Boolean).join(' | ')}
+              pill={humanize(d.verifiedStatus)}
+              tone={docTone[d.verifiedStatus] ?? 'neutral'}
+              meta={d.remarks || undefined}
+            />
+
+            {allowed && /^[1-9]\d*$/.test(d.fileId) ? (
+              <View className="flex-row gap-2">
+                <Pressable
+                  disabled={busy}
+                  onPress={() => openDocument(d, 'view')}
+                  className="flex-1 flex-row items-center justify-center rounded-lg bg-[#E9EDFC] dark:bg-[#1d2450] p-3"
+                  style={{ opacity: busy ? 0.5 : 1 }}
+                >
+                  <Feather
+                    name="eye"
+                    size={16}
+                    color="#3D5EE1"
+                  />
+                  <Text className="ml-2 text-xs font-bold text-[#3D5EE1]">
+                    View
+                  </Text>
+                </Pressable>
+
+                <Pressable
+                  disabled={busy}
+                  onPress={() => openDocument(d, 'download')}
+                  className="flex-1 flex-row items-center justify-center rounded-lg bg-[#E9EDFC] dark:bg-[#1d2450] p-3"
+                  style={{ opacity: busy ? 0.5 : 1 }}
+                >
+                  <Feather
+                    name="download"
+                    size={16}
+                    color="#3D5EE1"
+                  />
+                  <Text className="ml-2 text-xs font-bold text-[#3D5EE1]">
+                    Save / Share
+                  </Text>
+                </Pressable>
+              </View>
+            ) : null}
+
+            {allowed &&
+            /^[1-9]\d*$/.test(d.fileId) &&
+            d.verifiedStatus === 'pending' ? (
+              <View className="mt-2 flex-row gap-2">
+                <Pressable
+                  disabled={busy}
+                  onPress={() =>
+                    requestDecision(d, 'verified')
+                  }
+                  className="flex-1 flex-row items-center justify-center rounded-lg bg-green-100 dark:bg-green-950 p-3"
+                  style={{ opacity: busy ? 0.5 : 1 }}
+                >
+                  <Feather
+                    name="check-circle"
+                    size={16}
+                    color="#16a34a"
+                  />
+                  <Text className="ml-2 text-xs font-bold text-green-700 dark:text-green-400">
+                    Verify
+                  </Text>
+                </Pressable>
+
+                <Pressable
+                  disabled={busy}
+                  onPress={() =>
+                    requestDecision(d, 'rejected')
+                  }
+                  className="flex-1 flex-row items-center justify-center rounded-lg bg-red-100 dark:bg-red-950 p-3"
+                  style={{ opacity: busy ? 0.5 : 1 }}
+                >
+                  <Feather
+                    name="x-circle"
+                    size={16}
+                    color="#dc2626"
+                  />
+                  <Text className="ml-2 text-xs font-bold text-red-700 dark:text-red-400">
+                    Reject
+                  </Text>
+                </Pressable>
+              </View>
+            ) : null}
+          </View>
         ))}
+
+        {busy ? (
+          <View className="items-center py-3">
+            <ActivityIndicator color="#3D5EE1" />
+            <Text className="mt-2 text-xs text-slate-500">
+              Retrieving certificate...
+            </Text>
+          </View>
+        ) : null}
       </Block>
+
+      <Modal
+        visible={allowed && decision !== null}
+        transparent
+        animationType="fade"
+        onRequestClose={() => {
+          if (!busyRef.current) setDecision(null);
+        }}
+      >
+        <View className="flex-1 items-center justify-center bg-black/50 px-5">
+          <View className="w-full rounded-2xl bg-white dark:bg-[#1B1632] p-5">
+            <Text className="text-lg font-bold text-[#1b2240] dark:text-white">
+              {decision?.status === 'verified'
+                ? 'Verify Certificate'
+                : 'Reject Certificate'}
+            </Text>
+
+            <Text className="mt-2 text-sm text-slate-500 dark:text-slate-300">
+              {decision
+                ? humanize(decision.document.documentType)
+                : ''}
+            </Text>
+
+            <Text className="mt-1 text-xs text-slate-500 dark:text-slate-300">
+              Student: {profile.student.name}
+            </Text>
+
+            {decision?.status === 'rejected' ? (
+              <TextInput
+                value={reason}
+                onChangeText={setReason}
+                editable={!busy}
+                multiline
+                maxLength={500}
+                placeholder="Enter rejection reason"
+                placeholderTextColor="#94a3b8"
+                className="mt-4 min-h-[100px] rounded-lg border border-slate-300 dark:border-slate-600 p-3 text-sm text-slate-900 dark:text-white"
+                style={{ textAlignVertical: 'top' }}
+              />
+            ) : (
+              <Text className="mt-4 text-sm text-slate-600 dark:text-slate-300">
+                Confirm that you have reviewed this certificate and it is valid.
+              </Text>
+            )}
+
+            <View className="mt-5 flex-row gap-2">
+              <Pressable
+                disabled={busy}
+                onPress={() => setDecision(null)}
+                className="flex-1 items-center rounded-lg bg-slate-100 dark:bg-slate-700 p-3"
+              >
+                <Text className="font-bold text-slate-600 dark:text-white">
+                  Cancel
+                </Text>
+              </Pressable>
+
+              <Pressable
+                disabled={
+                  busy ||
+                  (decision?.status === 'rejected' &&
+                    !reason.trim())
+                }
+                onPress={submitDecision}
+                style={{
+                  backgroundColor:
+                    decision?.status === 'verified'
+                      ? '#16a34a'
+                      : '#dc2626',
+                  opacity:
+                    busy ||
+                    (decision?.status === 'rejected' &&
+                      !reason.trim())
+                      ? 0.5
+                      : 1,
+                }}
+                className="flex-1 items-center rounded-lg p-3"
+              >
+                {busy ? (
+                  <ActivityIndicator color="#FFFFFF" />
+                ) : (
+                  <Text className="font-bold text-white">
+                    Confirm
+                  </Text>
+                )}
+              </Pressable>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
+      <Modal
+        visible={allowed && preview !== null}
+        animationType="fade"
+        onRequestClose={clearPreview}
+      >
+        <View className="flex-1 bg-black">
+          <View className="flex-row items-center justify-between px-5 pt-12 pb-4">
+            <Text className="text-base font-bold text-white">
+              Certificate Preview
+            </Text>
+
+            <Pressable
+              onPress={clearPreview}
+              accessibilityLabel="Close certificate"
+            >
+              <Feather
+                name="x"
+                size={26}
+                color="#FFFFFF"
+              />
+            </Pressable>
+          </View>
+
+          {preview ? (
+            <Image
+              source={{ uri: preview.uri }}
+              resizeMode="contain"
+              style={{ flex: 1, width: '100%' }}
+              onError={() => {
+                clearPreview();
+                toast('Unable to display certificate.', 'error');
+              }}
+            />
+          ) : null}
+        </View>
+      </Modal>
     </View>
   );
 }

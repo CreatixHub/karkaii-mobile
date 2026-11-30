@@ -4,6 +4,28 @@
  * and 401 token refresh are shared in one place.
  */
 import { ApiError, apiRequest } from './authApi';
+import {
+  assertDocumentSession,
+  type StudentDocumentSession,
+} from './studentDocumentSession';
+
+async function studentWriteOptions(
+  session?: StudentDocumentSession,
+) {
+  if (!session) {
+    return {};
+  }
+
+  await assertDocumentSession(session);
+
+  return {
+    skipAuth: true,
+    skipRefresh: true,
+    headers: {
+      Authorization: `Bearer ${session.accessToken}`,
+    },
+  };
+}
 
 export type BackendStudentStatus = 'active' | 'inactive' | 'alumni' | 'transferred_out' | 'expelled';
 export type BackendGuardianRelation = 'father' | 'mother' | 'guardian' | 'other';
@@ -242,29 +264,55 @@ export const studentsApi = {
     return apiRequest<BackendStudent>(`/api/students/${encodeURIComponent(id)}`);
   },
 
-  createStudent(payload: CreateStudentPayload): Promise<BackendStudent> {
+  async createStudent(
+    payload: CreateStudentPayload,
+    session?: StudentDocumentSession,
+  ): Promise<BackendStudent> {
+    const options = await studentWriteOptions(session);
+
     return apiRequest<BackendStudent>('/api/students', {
+      ...options,
       method: 'POST',
       body: JSON.stringify(payload),
     });
   },
 
-  updateStudent(id: string, payload: UpdateStudentPayload): Promise<BackendStudent> {
+  async updateStudent(
+    id: string,
+    payload: UpdateStudentPayload,
+    session?: StudentDocumentSession,
+  ): Promise<BackendStudent> {
+    const options = await studentWriteOptions(session);
+
     return apiRequest<BackendStudent>(`/api/students/${encodeURIComponent(id)}`, {
+      ...options,
       method: 'PATCH',
       body: JSON.stringify(payload),
     });
   },
 
-  linkStudentGuardian(studentId: string, payload: LinkStudentGuardianPayload): Promise<BackendGuardian[]> {
+  async linkStudentGuardian(
+    studentId: string,
+    payload: LinkStudentGuardianPayload,
+    session?: StudentDocumentSession,
+  ): Promise<BackendGuardian[]> {
+    const options = await studentWriteOptions(session);
+
     return apiRequest<BackendGuardian[]>(`/api/students/${encodeURIComponent(studentId)}/guardians`, {
+      ...options,
       method: 'POST',
       body: JSON.stringify(payload),
     });
   },
 
-  createTransportAssignment(payload: CreateTransportAssignmentPayload): Promise<unknown> {
+  async createTransportAssignment(
+    payload: CreateTransportAssignmentPayload,
+    session?: StudentDocumentSession,
+  ): Promise<unknown> {
+    const options = await studentWriteOptions(session);
+
     return apiRequest<unknown>('/api/transport-assignments', {
+      ...options,
       method: 'POST',
       body: JSON.stringify(payload),
     });

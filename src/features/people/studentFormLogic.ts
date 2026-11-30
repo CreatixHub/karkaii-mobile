@@ -1,3 +1,8 @@
+import {
+  assertDocumentSession,
+  type StudentDocumentSession,
+} from '@/services/api/studentDocumentSession';
+
 /**
  * The Add / Edit Student form logic wired to the real Karkaii Backend API.
  * Dynamic dropdowns (Classes, Sections, Student Houses, Transport Routes, Pickup Points, Students)
@@ -34,7 +39,7 @@ const BLOOD = ['A+', 'A-', 'B+', 'B-', 'O+', 'O-', 'AB+', 'AB-'];
 const CATEGORIES = ['General', 'OBC', 'BC', 'SC', 'ST', 'Other'];
 const MOTHER_TONGUES = ['English', 'Tamil', 'Hindi', 'Malayalam', 'Telugu', 'Kannada', 'Urdu', 'Other'];
 const LANGUAGES = ['English', 'Tamil', 'Hindi', 'Malayalam', 'Telugu', 'Kannada', 'Urdu', 'French', 'Spanish'];
-const ACTIVITIES = ['Sports', 'NCC', 'Arts', 'Music', 'Robotics'];
+
 export const GUARDIAN_TYPES = ['Parents', 'Guardian', 'Others'] as const;
 export const CONDITIONS = ['Good', 'Bad', 'Others'] as const;
 
@@ -262,9 +267,9 @@ export function buildStudentSections(lookups: StudentFormLookups, values: FormVa
         { key: 'ifscNumber', label: 'IFSC Number', type: 'text', placeholder: 'e.g. SBIN0001234' },
         { key: 'otherInformation', label: 'Other Information', type: 'textarea' },
         { key: 'nationality', label: 'Nationality', type: 'text', default: 'Indian', section: 'Also kept on the student record' },
-        { key: 'emergencyPhone', label: 'Emergency Phone', type: 'phone' },
+
         { key: 'scholar', label: 'Scholarship holder', type: 'switch' },
-        { key: 'activities', label: 'Clubs & Activities', type: 'multiselect', options: ACTIVITIES },
+
       ],
     },
   ];
@@ -453,7 +458,7 @@ export function validateStudent(
     if (twin) e.lastName = `${twin.firstName} ${twin.lastName} (${twin.admissionNo}) with this date of birth already exists`;
   }
 
-  for (const [k, label] of [['phone', 'Primary contact number'], ['fatherPhone', 'Phone number'], ['motherPhone', 'Phone number'], ['guardianPhone', 'Phone number'], ['emergencyPhone', 'Emergency phone']] as const) {
+  for (const [k, label] of [['phone', 'Primary contact number'], ['fatherPhone', 'Phone number'], ['motherPhone', 'Phone number'], ['guardianPhone', 'Phone number']] as const) {
     if (t(k) && !phoneOk(t(k))) e[k] = `${label} needs 10–20 digits/characters`;
   }
   for (const k of ['email', 'fatherEmail', 'guardianEmail']) {
@@ -664,9 +669,9 @@ function toLocalRecord(
     religion: t('religion'),
     nationality: t('nationality') || 'Indian',
     phone: t('phone'),
-    emergencyPhone: t('emergencyPhone') || existing?.emergencyPhone || '',
+    emergencyPhone: existing?.emergencyPhone || '',
     previousSchool: t('previousSchool'),
-    activities: Array.isArray(v.activities) ? v.activities : [],
+    activities: existing?.activities ?? [],
     academicYear: t('academicYear'),
     category: backendStudent.socialCategory ?? t('category'),
     caste: t('caste'),
@@ -711,6 +716,11 @@ export async function saveStudent(
   existing: StudentRecord | undefined,
   by: string,
   lookups: StudentFormLookups = EMPTY_STUDENT_LOOKUPS,
+  options?: {
+    skipLocalDocuments?: boolean;
+    session?: StudentDocumentSession;
+    onBackendSaved?: (student: BackendStudent) => void;
+  },
 ): Promise<SaveStudentResult> {
   const t = (k: string) => text(v[k]).trim();
   const notes: string[] = [];
@@ -719,9 +729,32 @@ export async function saveStudent(
   }
   const isBackendEdit = !!(existing && /^\d+$/.test(String(existing.id)));
 
+  const session = options?.session;
+
+  if (session) {
+    await assertDocumentSession(session);
+  }
+
   const backendStudent = isBackendEdit
-    ? await studentsApi.updateStudent(String(existing!.id), buildUpdateStudentPayload(v, lookups))
-    : await studentsApi.createStudent(buildCreateStudentPayload(v, lookups));
+    ? await studentsApi.updateStudent(
+        String(existing!.id),
+        buildUpdateStudentPayload(v, lookups),
+        session,
+      )
+    : await studentsApi.createStudent(
+        buildCreateStudentPayload(v, lookups),
+        session,
+      );
+
+  if (!/^[1-9]\d*$/.test(String(backendStudent.id))) {
+    throw new Error('Invalid backend student ID. Check the student list before retrying.');
+  }
+
+  options?.onBackendSaved?.(backendStudent);
+
+  if (session) {
+    await assertDocumentSession(session);
+  }
 
   if (!isBackendEdit) {
     const guardianOn = t('guardianType') && t('guardianType') !== 'Parents';
@@ -757,7 +790,11 @@ export async function saveStudent(
 
     if (guardianPayload) {
       try {
-        await studentsApi.linkStudentGuardian(String(backendStudent.id), guardianPayload);
+        await studentsApi.linkStudentGuardian(
+          String(backendStudent.id),
+          guardianPayload,
+          session,
+        );
       } catch {
         notes.push('Guardian link skipped');
       }
@@ -771,7 +808,7 @@ export async function saveStudent(
           routeId: t('routeId'),
           pickupPointId: t('pickupPointId'),
           direction: 'both',
-        });
+        }, session);
         const route = lookups.routes.find((r) => String(r.id) === t('routeId'));
         if (route) notes.push(`Route ${route.code}`);
       } catch {
@@ -780,13 +817,19 @@ export async function saveStudent(
     }
   }
 
+  if (session) {
+    await assertDocumentSession(session);
+  }
+
   const localFields = toLocalRecord(backendStudent, v, lookups, existing);
   const store = repo<StudentRecord>('students');
   const existingLocal = store.get(localFields.id);
   const saved = existingLocal ? store.update(localFields.id, localFields)! : store.create(localFields);
 
   syncHealth(saved, v);
-  notes.push(...syncDocuments(saved, v, by));
+  if (!options?.skipLocalDocuments) {
+    notes.push(...syncDocuments(saved, v, by));
+  }
 
   if (existing) {
     const keys = changedKeys(existing as unknown as Record<string, unknown>, saved as unknown as Record<string, unknown>);
