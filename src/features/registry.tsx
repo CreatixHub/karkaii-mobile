@@ -29,6 +29,7 @@ import {
   scholarshipsCfg,
 } from '@/features/finance/configs';
 import { classesCfg, classroomsCfg, materialsCfg, sectionsCfg, subjectsCfg } from '@/features/academic/configs';
+import { liveClassesCfg } from '@/features/academic/buildLiveClassesConfig';
 import { HomeworkScreen } from '@/features/academic/HomeworkScreen';
 import { TimetableScreen } from '@/features/academic/TimetableScreen';
 import type { HolidayRecord } from '@/data/seed/hrm';
@@ -278,7 +279,7 @@ export const PAGES: Record<string, PageComponent> = {
   'audit-logs': resource(auditLogsCfg),
 
   // Academic
-  classes: resource(classesCfg),
+  classes: LIVE_MODULES.classes ? resource(liveClassesCfg) : resource(classesCfg),
   classrooms: resource(classroomsCfg),
   sections: resource(sectionsCfg),
   subjects: resource(subjectsCfg),

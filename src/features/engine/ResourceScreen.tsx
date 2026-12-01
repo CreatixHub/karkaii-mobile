@@ -102,6 +102,8 @@ export function ResourceScreen<T extends Entity>({ cfg, breadcrumb, initialQuery
   const allowCreate = canManage && cfg.canCreate !== false;
   const allowEdit = canManage && cfg.canEdit !== false;
   const allowDelete = !api && canManage && cfg.canDelete !== false;
+  // A live (API) page can delete one record at a time when its api provides `remove`; pages without it are unchanged.
+  const allowApiDelete = !!api?.remove && canManage && cfg.canDelete !== false;
 
   /** Rows for the selected date (or all rows when the page has no date filter / "All dates" is on). */
   const scoped = useMemo(() => {
@@ -223,6 +225,32 @@ export function ResourceScreen<T extends Entity>({ cfg, breadcrumb, initialQuery
           setSelected([]);
           setDetailId(null);
           toast(`${ids.length > 1 ? `${ids.length} records` : cfg.entity} deleted`);
+        },
+      },
+    ]);
+  };
+
+  const confirmApiDelete = (id: string) => {
+    const target = rows.find((r) => r.id === id);
+    const why = target && cfg.canDeleteRecord ? cfg.canDeleteRecord(target) : null;
+    if (target && why) {
+      Alert.alert(`Can’t delete ${cfg.title(target)}`, why);
+      return;
+    }
+    Alert.alert(`Delete ${cfg.entity}?`, 'This cannot be undone.', [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Delete',
+        style: 'destructive',
+        onPress: async () => {
+          try {
+            await api!.remove!(id);
+            setDetailId(null);
+            setReloadKey((key) => key + 1);
+            toast(`${cfg.entity} deleted`);
+          } catch (error) {
+            toast(error instanceof Error ? error.message : `Unable to delete ${cfg.entity.toLowerCase()}`, 'error');
+          }
         },
       },
     ]);
@@ -515,7 +543,7 @@ export function ResourceScreen<T extends Entity>({ cfg, breadcrumb, initialQuery
                   }}
                 />
               ) : null}
-              {allowDelete ? <Button label={`Delete ${cfg.entity}`} icon="trash-2" variant="danger" onPress={() => confirmDelete([detail.id])} /> : null}
+              {allowDelete || allowApiDelete ? <Button label={`Delete ${cfg.entity}`} icon="trash-2" variant="danger" onPress={() => (allowDelete ? confirmDelete([detail.id]) : confirmApiDelete(detail.id))} /> : null}
               {!canManage ? (
                 <View className="flex-row items-center justify-center rounded-xl px-3 py-2" style={{ backgroundColor: TONES.neutral.bg }}>
                   <Feather name="eye" size={12} color={TONES.neutral.fg} />
