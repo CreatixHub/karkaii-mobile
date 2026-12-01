@@ -15,6 +15,7 @@ import { FilterChips, SearchField, SegmentedTabs, SummaryStrip, ToolbarButton } 
 import { useToast } from '@/ui/Toast';
 import { TONES } from '@/ui/tone';
 import { changedKeys, describeChange, logAudit } from '@/features/common/audit';
+import { RecordAvatar } from './RecordAvatar';
 import { RecordCard } from './RecordCard';
 import { FormSheet, fromFormValues, lookup, toFormValues } from './FormSheet';
 import type { ActionContext, ActionDef, BulkActionDef, FormValues, PageActionDef, ResourceConfig } from './types';
@@ -506,12 +507,24 @@ export function ResourceScreen<T extends Entity>({ cfg, breadcrumb, initialQuery
       <Sheet visible={!!detail} title={detail ? cfg.title(detail) : ''} onClose={() => setDetailId(null)} tall>
         {detail ? (
           <View>
-            <View className="mb-3 flex-row flex-wrap items-center gap-1.5">
-              {cfg.status ? <Pill label={cfg.status(detail).label} tone={cfg.status(detail).tone} /> : null}
-              {(cfg.badges?.(detail) ?? []).map((b, i) => (
-                <Pill key={`${b.label}-${i}`} label={b.label} tone={b.tone} />
-              ))}
-            </View>
+            {cfg.avatar ? (
+              <View className="mb-3 flex-row items-center">
+                <RecordAvatar name={cfg.avatar(detail).name} photoFileId={cfg.avatar(detail).photoFileId} size={72} />
+                <View className="ml-3 flex-1 flex-row flex-wrap items-center gap-1.5">
+                  {cfg.status ? <Pill label={cfg.status(detail).label} tone={cfg.status(detail).tone} /> : null}
+                  {(cfg.badges?.(detail) ?? []).map((b, i) => (
+                    <Pill key={`${b.label}-${i}`} label={b.label} tone={b.tone} />
+                  ))}
+                </View>
+              </View>
+            ) : (
+              <View className="mb-3 flex-row flex-wrap items-center gap-1.5">
+                {cfg.status ? <Pill label={cfg.status(detail).label} tone={cfg.status(detail).tone} /> : null}
+                {(cfg.badges?.(detail) ?? []).map((b, i) => (
+                  <Pill key={`${b.label}-${i}`} label={b.label} tone={b.tone} />
+                ))}
+              </View>
+            )}
 
             {(cfg.detail ?? [{ title: 'Details', items: cfg.facts }]).map((section) => (
               <View key={section.title} className="mb-3">
@@ -531,6 +544,17 @@ export function ResourceScreen<T extends Entity>({ cfg, breadcrumb, initialQuery
               : cfg.extra?.(detail)}
 
             <View className="mt-2 gap-2.5 pb-2">
+              {cfg.viewProfile ? (
+                <Button
+                  label={cfg.viewProfile.label ?? 'View Profile'}
+                  icon="user"
+                  onPress={() => {
+                    const href = cfg.viewProfile!.href(detail);
+                    setDetailId(null);
+                    go(href);
+                  }}
+                />
+              ) : null}
               {visibleActions(detail).map((a) => (
                 <Button
                   key={a.key}

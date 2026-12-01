@@ -17,6 +17,7 @@ interface LiveStudent {
   houseName: string;
   joinedOn: string;
   address: string;
+  photoFileId: string;
 }
 
 function mapStudent(s: BackendStudent): LiveStudent {
@@ -34,6 +35,7 @@ function mapStudent(s: BackendStudent): LiveStudent {
     guardianPhone: s.fatherPhone || s.motherPhone || '',
     bloodGroup: s.bloodGroup ?? '',
     houseName: s.houseName ?? '',
+    photoFileId: s.photoFileId ? String(s.photoFileId) : '',
     joinedOn: s.admittedOn ?? '',
     address: [s.addressLine1, s.addressLine2, s.postalCode]
       .filter(Boolean)
@@ -76,6 +78,11 @@ export const liveStudentsCfg: ResourceConfig<LiveStudent> = {
 
   searchText: (r) =>
     `${r.name} ${r.admissionNo} ${r.className} ${r.guardianName}`,
+
+  // The student's photo (initials when there is none) on each card and in the detail sheet, and a button that opens that
+  // student's full profile.
+  avatar: (r) => ({ name: r.name, photoFileId: r.photoFileId }),
+  viewProfile: { label: 'View Profile', href: (r) => `/people/student-profile?id=${encodeURIComponent(r.id)}` },
 
   code: (r) => r.admissionNo,
   title: (r) => r.name,
