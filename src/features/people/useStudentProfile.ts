@@ -2,8 +2,8 @@
  * Hook that loads and synchronizes the live Student Profile from backend APIs.
  * Supports authenticated students (`/api/students/me`), parents, and staff/admin selection (`?id=` or picker).
  */
-import { useCallback, useEffect, useState } from 'react';
-import { useLocalSearchParams } from 'expo-router';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { useFocusEffect, useLocalSearchParams } from 'expo-router';
 import type { RoleKey } from '@/core/auth/access';
 import {
   fetchStudentProfileBundle,
@@ -54,6 +54,16 @@ export function useStudentProfile(
   const reload = useCallback(() => {
     setReloadKey((k) => k + 1);
   }, []);
+
+  // Coming back to this screen (for example after saving the student on the Edit screen above it) shows what was saved.
+  // The first time the screen opens it has just loaded, so it is skipped.
+  const seenFocus = useRef(false);
+  useFocusEffect(
+    useCallback(() => {
+      if (seenFocus.current) setReloadKey((k) => k + 1);
+      seenFocus.current = true;
+    }, []),
+  );
 
   const listKey = isAuthenticated && role ? `${role}:${userId ?? ''}:${preferredId ?? ''}:${reloadKey}` : '';
 

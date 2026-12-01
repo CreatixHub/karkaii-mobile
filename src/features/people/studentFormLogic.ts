@@ -763,7 +763,9 @@ export async function saveStudent(
 
     updatePayload = Object.fromEntries(
       Object.entries(current).filter(([key, value]) => {
-        if (!['firstName', 'lastName', 'fullName', 'bloodGroup', 'dob', 'gender', 'socialCategory'].includes(key)) {
+        // `photoFileId` is only in the update when a new photo was chosen (the form passes the uploaded file id then),
+        // so a photo-only change is saved, and an unchanged photo is never sent.
+        if (!['firstName', 'lastName', 'fullName', 'bloodGroup', 'dob', 'gender', 'socialCategory', 'photoFileId'].includes(key)) {
           return false;
         }
 

@@ -262,6 +262,18 @@ export const studentsApi = {
     return apiRequest<BackendStudent[]>(`/api/students?limit=${limit}`);
   },
 
+  /** Every student of the school (all statuses), 100 per request, so counts and lists are not cut off at one page. */
+  async fetchAllStudents(): Promise<BackendStudent[]> {
+    const rows: BackendStudent[] = [];
+    for (let page = 1; page <= 100; page++) {
+      const result = await apiRequest<BackendStudent[]>(`/api/students?page=${page}&limit=100`);
+      if (!Array.isArray(result)) throw new Error('Invalid student API response');
+      rows.push(...result);
+      if (result.length < 100) return rows;
+    }
+    throw new Error('Too many students to load');
+  },
+
   async fetchStudentById(
     id: string,
     session?: StudentDocumentSession,
