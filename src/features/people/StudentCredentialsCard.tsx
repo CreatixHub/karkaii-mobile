@@ -25,6 +25,7 @@ import {
 import {
   captureCredentialSession,
   assertCredentialSession,
+  credentialLookupErrorMessage,
   type StudentCredentialSession,
 } from '@/services/api/studentCredentialSession';
 
@@ -421,18 +422,7 @@ export function StudentCredentialsCard({
     } catch (cause) {
       if (!current()) return;
 
-      const status =
-        cause instanceof ApiError ? cause.status : 0;
-
-      setError(
-        status === 401
-          ? 'Session expired. Please sign in again.'
-          : status === 403
-            ? 'Credential access is not permitted.'
-            : status === 429
-              ? 'Too many requests. Please wait.'
-              : 'Unable to verify login credentials. Please try again.',
-      );
+      setError(credentialLookupErrorMessage(cause));
 
     } finally {
       if (

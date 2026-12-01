@@ -392,7 +392,15 @@ export function ResourceScreen<T extends Entity>({ cfg, breadcrumb, initialQuery
       {cfg.header?.(scoped)}
 
       {cfg.stats?.length ? (
-        <SummaryStrip items={cfg.stats.map((s) => ({ label: s.label, value: s.value(scoped), tone: s.tone, icon: s.icon }))} />
+        <SummaryStrip
+          items={cfg.stats.map((s) => ({
+            label: s.label,
+            value: s.value(scoped),
+            tone: s.tone,
+            icon: s.icon,
+            onPress: s.view ? () => { setViewKey(s.view!); setLimit(PAGE); setSelected([]); } : undefined,
+          }))}
+        />
       ) : null}
 
       <Text className="mb-2 px-4 text-[11px] text-slate-400 dark:text-[#8b879b]">

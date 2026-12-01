@@ -65,6 +65,8 @@ export interface StatDef<T> {
   value: (rows: T[]) => string | number;
   tone?: Tone;
   icon?: IconName;
+  /** Key of one of the page's `views`: tapping the card opens that filtered list. */
+  view?: string;
 }
 
 export interface ViewDef<T> {
