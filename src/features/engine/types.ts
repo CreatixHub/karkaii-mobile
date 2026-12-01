@@ -179,6 +179,11 @@ export interface ResourceConfig<T extends Entity> {
   /** Row-level visibility for the signed-in user (students see only their own records, etc.). Mirrors API scoping. */
   rowScope?: (r: T, user: MockUser | null) => boolean;
 
+  /** Shows a round picture on each card and at the top of the detail sheet (a name for the initials, and a photo file id). */
+  avatar?: (r: T) => { name: string; photoFileId?: string };
+  /** Adds a button at the bottom of the detail sheet that opens another screen for this record (e.g. its full profile). */
+  viewProfile?: { label?: string; href: (r: T) => string };
+
   // Card
   code?: (r: T) => string | undefined;
   title: (r: T) => string;
