@@ -172,6 +172,7 @@ export function buildStudentSections(lookups: StudentFormLookups, values: FormVa
         { key: 'fatherOccupation', label: 'Father Occupation', type: 'text' },
         { key: 'motherName', label: 'Mother Name', type: 'text', section: 'Mother’s Info' },
         { key: 'motherPhone', label: 'Phone Number', type: 'phone' },
+        { key: 'motherEmail', label: 'Email', type: 'email' },
         { key: 'motherOccupation', label: 'Mother Occupation', type: 'text' },
         { key: 'guardianType', label: 'If Guardian Is', type: 'select', options: [...GUARDIAN_TYPES], default: 'Parents', section: 'Guardian Details' },
         { key: 'guardianName', label: 'Guardian Name', type: 'text' },
@@ -339,6 +340,7 @@ export function studentToValues(s?: StudentRecord, backend?: BackendStudent): Fo
       fatherOccupation: backend.fatherOccupation ?? '',
       motherName: backend.motherName ?? '',
       motherPhone: backend.motherPhone ?? '',
+      motherEmail: backend.motherEmail ?? '',
       motherOccupation: backend.motherOccupation ?? '',
       guardianType: g && g.relation !== 'father' && g.relation !== 'mother' ? (g.relation === 'other' ? 'Others' : 'Guardian') : 'Parents',
       guardianName: g && g.relation !== 'father' && g.relation !== 'mother' ? g.fullName : '',
@@ -462,7 +464,7 @@ export function validateStudent(
   for (const [k, label] of [['phone', 'Primary contact number'], ['fatherPhone', 'Phone number'], ['motherPhone', 'Phone number'], ['guardianPhone', 'Phone number']] as const) {
     if (t(k) && !phoneOk(t(k))) e[k] = `${label} needs 10–20 digits/characters`;
   }
-  for (const k of ['email', 'fatherEmail', 'guardianEmail']) {
+  for (const k of ['email', 'fatherEmail', 'motherEmail', 'guardianEmail']) {
     if (t(k) && !EMAIL.test(t(k))) e[k] = 'Enter a valid email address';
   }
 
@@ -547,6 +549,7 @@ export function buildCreateStudentPayload(v: FormValues, lookups: StudentFormLoo
 
   if (optText(v.motherName)) payload.motherName = optText(v.motherName);
   if (optText(v.motherPhone)) payload.motherPhone = optText(v.motherPhone);
+  if (optText(v.motherEmail)) payload.motherEmail = optText(v.motherEmail);
   if (optText(v.motherOccupation)) payload.motherOccupation = optText(v.motherOccupation);
 
   // The backend has no city / district / state / country columns, so they travel inside address line 1 (see addressFields.ts).
@@ -580,6 +583,7 @@ export function buildUpdateStudentPayload(v: FormValues, lookups: StudentFormLoo
     fatherOccupation: optText(v.fatherOccupation) ?? null,
     motherName: optText(v.motherName) ?? null,
     motherPhone: optText(v.motherPhone) ?? null,
+    motherEmail: optText(v.motherEmail) ?? null,
     motherOccupation: optText(v.motherOccupation) ?? null,
     addressLine1: foldedAll(v).slice(0, 200) || null,
     postalCode: t('pincode') || null,
@@ -723,6 +727,7 @@ export async function saveStudent(
   lookups: StudentFormLookups = EMPTY_STUDENT_LOOKUPS,
   options?: {
     skipLocalDocuments?: boolean;
+    originalValues?: FormValues;
     session?: StudentDocumentSession;
     onBackendSaved?: (student: BackendStudent) => void;
   },
@@ -740,10 +745,47 @@ export async function saveStudent(
     await assertDocumentSession(session);
   }
 
+  let updatePayload: UpdateStudentPayload = {};
+
+  if (isBackendEdit) {
+    if (!options?.originalValues) {
+      throw new Error('Original student information is missing. Reopen the student profile.');
+    }
+
+    const original = buildUpdateStudentPayload(
+      options.originalValues,
+      lookups,
+    );
+
+    const current = buildUpdateStudentPayload(v, lookups);
+
+    if (current.status !== original.status) {
+      throw new Error('Student status changes must use the dedicated status action.');
+    }
+
+    updatePayload = Object.fromEntries(
+      Object.entries(current).filter(([key, value]) => {
+        if (!['firstName', 'lastName', 'fullName', 'bloodGroup', 'dob', 'gender', 'socialCategory'].includes(key)) {
+          return false;
+        }
+
+        return value !== undefined &&
+          !Object.is(
+            value,
+            original[key as keyof UpdateStudentPayload],
+          );
+      }),
+    ) as UpdateStudentPayload;
+
+    if (Object.keys(updatePayload).length === 0) {
+      throw new Error('No supported student information has changed.');
+    }
+  }
+
   const backendStudent = isBackendEdit
     ? await studentsApi.updateStudent(
         String(existing!.id),
-        buildUpdateStudentPayload(v, lookups),
+        updatePayload,
         session,
       )
     : await studentsApi.createStudent(
@@ -753,6 +795,13 @@ export async function saveStudent(
 
   if (!/^[1-9]\d*$/.test(String(backendStudent.id))) {
     throw new Error('Invalid backend student ID. Check the student list before retrying.');
+  }
+
+  if (
+    isBackendEdit &&
+    String(backendStudent.id) !== String(existing!.id)
+  ) {
+    throw new Error('Unexpected student ID returned by the server.');
   }
 
   options?.onBackendSaved?.(backendStudent);
@@ -829,9 +878,50 @@ export async function saveStudent(
   const localFields = toLocalRecord(backendStudent, v, lookups, existing);
   const store = repo<StudentRecord>('students');
   const existingLocal = store.get(localFields.id);
+  if (isBackendEdit) {
+    const patch: Partial<StudentRecord> = {};
+
+    if (
+      'firstName' in updatePayload ||
+      'lastName' in updatePayload ||
+      'fullName' in updatePayload
+    ) {
+      patch.name = localFields.name;
+    }
+
+    if ('bloodGroup' in updatePayload) {
+      patch.bloodGroup = backendStudent.bloodGroup ?? '';
+    }
+
+    if ('dob' in updatePayload) {
+      patch.dob = backendStudent.dob;
+    }
+
+    if ('gender' in updatePayload) {
+      patch.gender = localFields.gender;
+    }
+
+    if ('socialCategory' in updatePayload) {
+      patch.category = backendStudent.socialCategory ?? '';
+    }
+
+    const saved = existingLocal
+      ? Object.keys(patch).length > 0
+        ? store.update(existingLocal.id, patch)!
+        : existingLocal
+      : { ...existing!, ...patch };
+
+    return {
+      student: saved,
+      backendStudent,
+      created: false,
+      notes,
+    };
+  }
+
   const saved = existingLocal ? store.update(localFields.id, localFields)! : store.create(localFields);
 
-  syncHealth(saved, v);
+  if (!isBackendEdit) syncHealth(saved, v);
   if (!options?.skipLocalDocuments) {
     notes.push(...syncDocuments(saved, v, by));
   }

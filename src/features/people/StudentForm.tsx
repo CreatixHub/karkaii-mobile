@@ -134,7 +134,12 @@ export function StudentForm({ breadcrumb }: { breadcrumb: string }) {
   const router = useRouter();
   const toast = useToast();
   const existing = typeof id === 'string' ? all.find((s) => s.id === id) : undefined;
-  const allowed = canManage && role !== 'student' && role !== 'parent';
+  const allowed = canManage &&
+    role !== 'student' &&
+    role !== 'parent' &&
+    (id === undefined ||
+      role === 'admin' ||
+      String(role) === 'owner');
 
   const [lookups, setLookups] = useState<StudentFormLookups>(EMPTY_STUDENT_LOOKUPS);
   const [loadingLookups, setLoadingLookups] = useState(true);
@@ -212,19 +217,41 @@ export function StudentForm({ breadcrumb }: { breadcrumb: string }) {
     };
   }, [applyLookups]);
 
+  const editSessionRef = useRef<{
+    studentId: string;
+    session: Awaited<ReturnType<typeof captureDocumentSession>>;
+  } | null>(null);
+
   // Edit mode for a backend student ID: fetch full record from backend
   useEffect(() => {
     if (typeof id !== 'string' || !/^\d+$/.test(id)) return;
     let alive = true;
-    studentsApi
-      .fetchStudentById(id)
-      .then((stu) => {
+    editSessionRef.current = null;
+    setRemoteStudent(null);
+    setRemoteMissing(false);
+
+    captureDocumentSession()
+      .then(async (session) => {
+        const stu = await studentsApi.fetchStudentById(id, session);
+
+        await assertDocumentSession(session);
+
         if (!alive) return;
+
+        if (String(stu.id) !== id) {
+          throw new Error('Unexpected student record.');
+        }
+
+        editSessionRef.current = {
+          studentId: id,
+          session,
+        };
+
         setRemoteStudent(stu);
         setValues(studentToValues(existing, stu));
       })
       .catch(() => {
-        if (alive && !existing) setRemoteMissing(true);
+        if (alive) setRemoteMissing(true);
       });
     return () => {
       alive = false;
@@ -246,7 +273,26 @@ export function StudentForm({ breadcrumb }: { breadcrumb: string }) {
     return () => { alive = false; };
   }, [id]);
 
-  const sections = useMemo(() => buildStudentSections(lookups, values), [lookups, values]);
+  const sections = useMemo(() => {
+    const allSections = buildStudentSections(lookups, values);
+
+    if (id === undefined) return allSections;
+
+    const editable = new Set(['dob', 'gender', 'category',
+      'firstName',
+      'lastName',
+      'bloodGroup',
+    ]);
+
+    return allSections
+      .filter((section) => section.key === 'personal')
+      .map((section) => ({
+        ...section,
+        fields: section.fields.filter((field) =>
+          editable.has(field.key)
+        ),
+      }));
+  }, [lookups, values, id]);
   const allFields = useMemo(() => sections.flatMap((s) => s.fields), [sections]);
 
   const errorCount = useMemo(
@@ -295,7 +341,34 @@ export function StudentForm({ breadcrumb }: { breadcrumb: string }) {
   if (!allowed) return <EmptyState icon="lock" title="No access" hint="Your role can view students but not add or edit them." />;
   if (typeof id === 'string' && !existing && remoteMissing) return <EmptyState icon="user-x" title="Student not found" hint="This student may have been deleted." />;
 
+  if (id !== undefined) {
+    if (typeof id !== 'string' || !/^[1-9]\d*$/.test(id)) {
+      return <EmptyState icon="user-x" title="Invalid student ID" />;
+    }
+
+    if (remoteMissing) {
+      return <EmptyState icon="user-x" title="Unable to load student" hint="Return to the student profile and try again." />;
+    }
+
+    if (!remoteStudent || String(remoteStudent.id) !== id) {
+      return (
+        <View className="flex-1 items-center justify-center p-6">
+          <Feather name="refresh-cw" size={24} color="#3D5EE1" />
+          <Text className="mt-3 text-sm text-slate-500">
+            Loading student information...
+          </Text>
+        </View>
+      );
+    }
+  }
+
   const set = (key: string, value: any) => {
+    if (submitting || savingRef.current) return;
+
+    if (
+      id !== undefined &&
+      !['firstName', 'lastName', 'bloodGroup', 'dob', 'gender', 'category'].includes(key)
+    ) return;
     if (key === 'admissionNo') admissionTouched.current = true;
     setValues((cur) => {
       const next = { ...cur, [key]: value };
@@ -342,17 +415,48 @@ export function StudentForm({ breadcrumb }: { breadcrumb: string }) {
 
     const hasDocuments = documents.some((item) => !!item.file); console.log("[CERTIFICATE] Selected:", documents.filter(d => !!d.file).map(d => d.type));
 
-    if (hasDocuments && !/^https:\/\//i.test(API_URL) && !(__DEV__ && /^http:\/\/10\.162\.231\.55:5000\/?$/.test(API_URL))) {
+    if (hasDocuments && !/^https:\/\//i.test(API_URL) && !(__DEV__ && /^http:\/\/10\.237\.167\.114:5000\/?$/.test(API_URL))) {
       toast('Certificate uploads require a secure HTTPS connection.', 'error');
       return;
     }
 
-    if (hasDocuments && typeof id === 'string' &&
-        String(remoteStudent?.id ?? '') !== id) {
-      toast('Wait for the student record to load.', 'error');
+    if (id !== undefined && hasDocuments) {
+      toast('Existing certificates must be managed separately.', 'error');
       return;
     }
-    const found: Record<string, string> = { ...validateFields(allFields, values), ...validateStudent(values, editTarget, lookups) };
+
+    // Never allow an edit request to become a create request.
+    if (id !== undefined) {
+      if (
+        typeof id !== 'string' ||
+        !/^[1-9]\d*$/.test(id)
+      ) {
+        toast('Invalid student ID.', 'error');
+        return;
+      }
+
+      if (
+        !remoteStudent ||
+        String(remoteStudent.id) !== id ||
+        !editTarget ||
+        String(editTarget.id) !== id
+      ) {
+        toast('Wait for the correct student record to load.', 'error');
+        return;
+      }
+    }
+    const found: Record<string, string> = {
+      ...validateFields(allFields, values),
+      ...validateStudent(values, editTarget, lookups),
+    };
+
+    if (id !== undefined) {
+      for (const key of Object.keys(found)) {
+        if (!['firstName', 'lastName', 'bloodGroup', 'dob', 'gender', 'category'].includes(key)) {
+          delete found[key];
+        }
+      }
+    }
     setErrors(found);
     if (Object.keys(found).length) {
       openErrorSections(found);
@@ -368,6 +472,7 @@ export function StudentForm({ breadcrumb }: { breadcrumb: string }) {
     let session: Awaited<ReturnType<typeof captureDocumentSession>> | undefined;
 
     try {
+<<<<<<< HEAD
       // 1. Upload the chosen photo first: the student is saved with its file id.
       let photoFileId = '';
       if (photo) {
@@ -381,6 +486,22 @@ export function StudentForm({ breadcrumb }: { breadcrumb: string }) {
       session = hasDocuments
         ? await captureDocumentSession()
         : undefined;
+=======
+      if (id !== undefined) {
+        const pinned = editSessionRef.current;
+
+        if (!pinned || pinned.studentId !== String(id)) {
+          throw new Error('Reopen the student profile before saving.');
+        }
+
+        session = pinned.session;
+        await assertDocumentSession(session);
+      } else {
+        session = hasDocuments
+          ? await captureDocumentSession()
+          : undefined;
+      }
+>>>>>>> 4fa9f34 (feat: implement student document management, profile editing, student and parent credential management, username editing, password reset, mandatory password change, authentication security, session management, audit logging and backend API enhancements)
 
       console.log("[CERTIFICATE] Session check completed"); writeStarted = true;
 
@@ -391,6 +512,9 @@ export function StudentForm({ breadcrumb }: { breadcrumb: string }) {
         lookups,
         {
           skipLocalDocuments: true,
+          originalValues: remoteStudent
+            ? studentToValues(existing, remoteStudent)
+            : undefined,
           session,
           onBackendSaved: (record) => {
             savedStudentId = String(record.id); console.log("[CERTIFICATE] Student saved:", savedStudentId);
@@ -455,6 +579,7 @@ export function StudentForm({ breadcrumb }: { breadcrumb: string }) {
   };
 
   const draft = async () => {
+    if (id !== undefined) return;
     if (!hasTypedAnything(values)) { toast('Nothing to save yet. Fill in a few details first.', 'info'); return; }
     await saveStudentDraft(values);
     setDraftAt(new Date().toISOString());
@@ -630,7 +755,7 @@ export function StudentForm({ breadcrumb }: { breadcrumb: string }) {
             </View>
           ) : null}
 
-          {draftAt ? (
+          {id === undefined && draftAt ? (
             <View className="mb-3 flex-row items-center rounded-xl border border-amber-200 dark:border-[#3d3756] bg-amber-50 dark:bg-[#2e2616] p-3">
               <Feather name="file-text" size={16} color="#B45309" />
               <Text className="ml-2 flex-1 text-xs text-amber-800 dark:text-amber-300">Draft from {formatDate(draftAt.slice(0, 10))} restored.</Text>
@@ -660,6 +785,7 @@ export function StudentForm({ breadcrumb }: { breadcrumb: string }) {
                     </Pressable>
                     {expanded ? (
                       <View className="mt-3">
+<<<<<<< HEAD
                         {section.key === 'personal' ? (
                           <StudentPhotoField
                             photo={photo}
@@ -672,6 +798,13 @@ export function StudentForm({ breadcrumb }: { breadcrumb: string }) {
                           />
                         ) : null}
                         {section.key === 'documents' ? (
+=======
+                        {section.key === 'documents' && id !== undefined ? (
+                          <Text className="text-sm text-slate-500">
+                            Existing certificates are preserved. View them from the Student Profile.
+                          </Text>
+                        ) : section.key === 'documents' ? (
+>>>>>>> 4fa9f34 (feat: implement student document management, profile editing, student and parent credential management, username editing, password reset, mandatory password change, authentication security, session management, audit logging and backend API enhancements)
                           <View style={{ gap: 12 }}>
                             {renderDocumentPicker(
                               'birthCertificate',
