@@ -31,7 +31,7 @@ function validateConnection(): void {
     !/^https:\/\//i.test(API_URL) &&
     !(
       __DEV__ &&
-      /^http:\/\/10\.162\.231\.55:5000\/?$/.test(API_URL)
+      /^http:\/\/10\.(162\.231\.55|237\.167\.114):5000\/?$/.test(API_URL)
     )
   ) {
     throw new Error(

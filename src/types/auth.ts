@@ -30,6 +30,7 @@ export interface AuthUser {
   role: UserRole | null;
   userType?: string;
   status?: string;
+  mustChangePassword?: boolean;
   permissions: string[];
   avatar: string | null;
   avatarUrl?: string | null;
@@ -52,6 +53,11 @@ export interface AuthSession {
   expiresIn?: number | string;
   user: AuthUser;
   organizations?: OrganizationInfo[];
+}
+
+export interface ChangePasswordPayload {
+  currentPassword: string;
+  newPassword: string;
 }
 
 export interface ForgotPasswordPayload {
