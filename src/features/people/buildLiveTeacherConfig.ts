@@ -1,4 +1,5 @@
 import React from 'react';
+import { TeacherAvatar } from './TeacherAvatar';
 import { TeacherStatusPanel } from './TeacherStatusPanel';
 import type { ResourceConfig } from '@/features/engine/types';
 import { staffApi } from '@/services/api/staffApi';
@@ -86,6 +87,13 @@ function mapTeacher(s: BackendStaff): LiveTeacher {
 export const liveTeachersCfg: ResourceConfig<LiveTeacher> = {
   entity: 'Teacher',
   collection: 'teachers',
+
+  cardAvatar: (r) =>
+    React.createElement(TeacherAvatar, {
+      name: r.name,
+      photoFileId: r.photoFileId,
+      size: 48,
+    }),
 
   api: {
     async list() {
