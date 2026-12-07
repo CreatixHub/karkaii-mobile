@@ -4,6 +4,7 @@ import { Feather } from '@expo/vector-icons';
 import { Pill, ProgressBar } from '@/ui/basics';
 import { TONES } from '@/ui/tone';
 import type { Entity } from '@/core/store/store';
+import { RecordAvatar } from './RecordAvatar';
 import type { ResourceConfig } from './types';
 
 export function RecordCard<T extends Entity>({
@@ -26,6 +27,7 @@ export function RecordCard<T extends Entity>({
   const progress = cfg.progress?.(row);
   const code = cfg.code?.(row);
   const subtitle = cfg.subtitle?.(row);
+  const avatar = cfg.avatar?.(row);
   const facts = cfg.facts
     .map((f) => ({ label: f.label, value: f.value(row) }))
     .filter((f) => f.value !== undefined && f.value !== null && f.value !== '');
@@ -41,6 +43,11 @@ export function RecordCard<T extends Entity>({
         {selecting ? (
           <View className={`mr-3 mt-0.5 h-5 w-5 items-center justify-center rounded-md border ${selected ? 'border-[#3D5EE1] bg-[#3D5EE1]' : 'border-slate-300 dark:border-[#3d3756] bg-white dark:bg-[#131022]'}`}>
             {selected ? <Feather name="check" size={13} color="#fff" /> : null}
+          </View>
+        ) : null}
+        {avatar ? (
+          <View className="mr-3">
+            <RecordAvatar name={avatar.name} photoFileId={avatar.photoFileId} size={44} />
           </View>
         ) : null}
         <View className="flex-1 pr-2">

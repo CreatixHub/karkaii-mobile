@@ -15,6 +15,7 @@ import { FilterChips, SearchField, SegmentedTabs, SummaryStrip, ToolbarButton } 
 import { useToast } from '@/ui/Toast';
 import { TONES } from '@/ui/tone';
 import { changedKeys, describeChange, logAudit } from '@/features/common/audit';
+import { RecordAvatar } from './RecordAvatar';
 import { RecordCard } from './RecordCard';
 import { FormSheet, fromFormValues, lookup, toFormValues } from './FormSheet';
 import type { ActionContext, ActionDef, BulkActionDef, FormValues, PageActionDef, ResourceConfig } from './types';
@@ -102,6 +103,8 @@ export function ResourceScreen<T extends Entity>({ cfg, breadcrumb, initialQuery
   const allowCreate = canManage && cfg.canCreate !== false;
   const allowEdit = canManage && cfg.canEdit !== false;
   const allowDelete = !api && canManage && cfg.canDelete !== false;
+  // A live (API) page can delete one record at a time when its api provides `remove`; pages without it are unchanged.
+  const allowApiDelete = !!api?.remove && canManage && cfg.canDelete !== false;
 
   /** Rows for the selected date (or all rows when the page has no date filter / "All dates" is on). */
   const scoped = useMemo(() => {
@@ -223,6 +226,32 @@ export function ResourceScreen<T extends Entity>({ cfg, breadcrumb, initialQuery
           setSelected([]);
           setDetailId(null);
           toast(`${ids.length > 1 ? `${ids.length} records` : cfg.entity} deleted`);
+        },
+      },
+    ]);
+  };
+
+  const confirmApiDelete = (id: string) => {
+    const target = rows.find((r) => r.id === id);
+    const why = target && cfg.canDeleteRecord ? cfg.canDeleteRecord(target) : null;
+    if (target && why) {
+      Alert.alert(`Can’t delete ${cfg.title(target)}`, why);
+      return;
+    }
+    Alert.alert(`Delete ${cfg.entity}?`, 'This cannot be undone.', [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Delete',
+        style: 'destructive',
+        onPress: async () => {
+          try {
+            await api!.remove!(id);
+            setDetailId(null);
+            setReloadKey((key) => key + 1);
+            toast(`${cfg.entity} deleted`);
+          } catch (error) {
+            toast(error instanceof Error ? error.message : `Unable to delete ${cfg.entity.toLowerCase()}`, 'error');
+          }
         },
       },
     ]);
@@ -364,7 +393,15 @@ export function ResourceScreen<T extends Entity>({ cfg, breadcrumb, initialQuery
       {cfg.header?.(scoped)}
 
       {cfg.stats?.length ? (
-        <SummaryStrip items={cfg.stats.map((s) => ({ label: s.label, value: s.value(scoped), tone: s.tone, icon: s.icon }))} />
+        <SummaryStrip
+          items={cfg.stats.map((s) => ({
+            label: s.label,
+            value: s.value(scoped),
+            tone: s.tone,
+            icon: s.icon,
+            onPress: s.view ? () => { setViewKey(s.view!); setLimit(PAGE); setSelected([]); } : undefined,
+          }))}
+        />
       ) : null}
 
       <Text className="mb-2 px-4 text-[11px] text-slate-400 dark:text-[#8b879b]">
@@ -470,12 +507,24 @@ export function ResourceScreen<T extends Entity>({ cfg, breadcrumb, initialQuery
       <Sheet visible={!!detail} title={detail ? cfg.title(detail) : ''} onClose={() => setDetailId(null)} tall>
         {detail ? (
           <View>
-            <View className="mb-3 flex-row flex-wrap items-center gap-1.5">
-              {cfg.status ? <Pill label={cfg.status(detail).label} tone={cfg.status(detail).tone} /> : null}
-              {(cfg.badges?.(detail) ?? []).map((b, i) => (
-                <Pill key={`${b.label}-${i}`} label={b.label} tone={b.tone} />
-              ))}
-            </View>
+            {cfg.avatar ? (
+              <View className="mb-3 flex-row items-center">
+                <RecordAvatar name={cfg.avatar(detail).name} photoFileId={cfg.avatar(detail).photoFileId} size={72} />
+                <View className="ml-3 flex-1 flex-row flex-wrap items-center gap-1.5">
+                  {cfg.status ? <Pill label={cfg.status(detail).label} tone={cfg.status(detail).tone} /> : null}
+                  {(cfg.badges?.(detail) ?? []).map((b, i) => (
+                    <Pill key={`${b.label}-${i}`} label={b.label} tone={b.tone} />
+                  ))}
+                </View>
+              </View>
+            ) : (
+              <View className="mb-3 flex-row flex-wrap items-center gap-1.5">
+                {cfg.status ? <Pill label={cfg.status(detail).label} tone={cfg.status(detail).tone} /> : null}
+                {(cfg.badges?.(detail) ?? []).map((b, i) => (
+                  <Pill key={`${b.label}-${i}`} label={b.label} tone={b.tone} />
+                ))}
+              </View>
+            )}
 
             {(cfg.detail ?? [{ title: 'Details', items: cfg.facts }]).map((section) => (
               <View key={section.title} className="mb-3">
@@ -495,6 +544,17 @@ export function ResourceScreen<T extends Entity>({ cfg, breadcrumb, initialQuery
               : cfg.extra?.(detail)}
 
             <View className="mt-2 gap-2.5 pb-2">
+              {cfg.viewProfile ? (
+                <Button
+                  label={cfg.viewProfile.label ?? 'View Profile'}
+                  icon="user"
+                  onPress={() => {
+                    const href = cfg.viewProfile!.href(detail);
+                    setDetailId(null);
+                    go(href);
+                  }}
+                />
+              ) : null}
               {visibleActions(detail).map((a) => (
                 <Button
                   key={a.key}
@@ -515,7 +575,7 @@ export function ResourceScreen<T extends Entity>({ cfg, breadcrumb, initialQuery
                   }}
                 />
               ) : null}
-              {allowDelete ? <Button label={`Delete ${cfg.entity}`} icon="trash-2" variant="danger" onPress={() => confirmDelete([detail.id])} /> : null}
+              {allowDelete || allowApiDelete ? <Button label={`Delete ${cfg.entity}`} icon="trash-2" variant="danger" onPress={() => (allowDelete ? confirmDelete([detail.id]) : confirmApiDelete(detail.id))} /> : null}
               {!canManage ? (
                 <View className="flex-row items-center justify-center rounded-xl px-3 py-2" style={{ backgroundColor: TONES.neutral.bg }}>
                   <Feather name="eye" size={12} color={TONES.neutral.fg} />

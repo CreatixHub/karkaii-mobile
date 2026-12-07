@@ -7,6 +7,7 @@ import { liveStudentsCfg } from '@/features/people/buildLiveStudentConfig';
 import React from 'react';
 import { View, Text, ActivityIndicator, Pressable } from 'react-native';
 import { useAuth } from '@/core/auth/AuthProvider';
+import type { RoleKey } from '@/core/auth/access';
 import { LIVE_MODULES } from '@/config/liveModules';
 import { admissionMasterApi, type AdmissionClass, type AdmissionAcademicYear } from '@/services/api/admissionMasterApi';
 import { buildLiveAdmissionConfig } from '@/features/people/buildLiveAdmissionConfig';
@@ -29,6 +30,8 @@ import {
   scholarshipsCfg,
 } from '@/features/finance/configs';
 import { classesCfg, classroomsCfg, materialsCfg, sectionsCfg, subjectsCfg } from '@/features/academic/configs';
+import { liveClassesCfg } from '@/features/academic/buildLiveClassesConfig';
+import { liveClassroomsCfg, liveSectionsCfg, liveSubjectsCfg } from '@/features/academic/buildLiveAcademicConfigs';
 import { HomeworkScreen } from '@/features/academic/HomeworkScreen';
 import { TimetableScreen } from '@/features/academic/TimetableScreen';
 import type { HolidayRecord } from '@/data/seed/hrm';
@@ -67,6 +70,19 @@ function resource<T extends Entity>(cfg: ResourceConfig<T>): PageComponent {
     // A link such as /people/student-documents?q=AD1256507 opens the page already searched.
     const { q } = useLocalSearchParams<{ q?: string }>();
     return <ResourceScreen cfg={cfg} breadcrumb={breadcrumb} initialQuery={typeof q === 'string' ? q : undefined} />;
+  };
+}
+
+/**
+ * A page on live data for the roles that hold the backend permission to read it, and the existing on-device page for the
+ * others (so a role without access is not shown a server error where it used to see the page).
+ */
+function liveForRoles<L extends Entity, T extends Entity>(live: ResourceConfig<L>, local: ResourceConfig<T>, roles: RoleKey[]): PageComponent {
+  const Live = resource(live);
+  const Local = resource(local);
+  return function RolePage(props) {
+    const { role } = useAuth();
+    return role && roles.includes(role) ? <Live {...props} /> : <Local {...props} />;
   };
 }
 
@@ -278,10 +294,11 @@ export const PAGES: Record<string, PageComponent> = {
   'audit-logs': resource(auditLogsCfg),
 
   // Academic
-  classes: resource(classesCfg),
-  classrooms: resource(classroomsCfg),
-  sections: resource(sectionsCfg),
-  subjects: resource(subjectsCfg),
+  classes: LIVE_MODULES.classes ? resource(liveClassesCfg) : resource(classesCfg),
+  // Classrooms: the backend only exposes rooms through the timetable planner (timetable.edit), so admin only and read-only.
+  classrooms: LIVE_MODULES.classrooms ? liveForRoles(liveClassroomsCfg, classroomsCfg, ['admin']) : resource(classroomsCfg),
+  sections: LIVE_MODULES.sections ? resource(liveSectionsCfg) : resource(sectionsCfg),
+  subjects: LIVE_MODULES.subjects ? liveForRoles(liveSubjectsCfg, subjectsCfg, ['admin', 'teacher']) : resource(subjectsCfg),
   'class-timetable': timetable('class'),
   'teacher-timetable': timetable('teacher'),
   'study-materials': resource(materialsCfg),

@@ -262,8 +262,34 @@ export const studentsApi = {
     return apiRequest<BackendStudent[]>(`/api/students?limit=${limit}`);
   },
 
-  fetchStudentById(id: string): Promise<BackendStudent> {
-    return apiRequest<BackendStudent>(`/api/students/${encodeURIComponent(id)}`);
+  /** Every student of the school (all statuses), 100 per request, so counts and lists are not cut off at one page. */
+  async fetchAllStudents(): Promise<BackendStudent[]> {
+    const rows: BackendStudent[] = [];
+    for (let page = 1; page <= 100; page++) {
+      const result = await apiRequest<BackendStudent[]>(`/api/students?page=${page}&limit=100`);
+      if (!Array.isArray(result)) throw new Error('Invalid student API response');
+      rows.push(...result);
+      if (result.length < 100) return rows;
+    }
+    throw new Error('Too many students to load');
+  },
+
+  async fetchStudentById(
+    id: string,
+    session?: StudentDocumentSession,
+  ): Promise<BackendStudent> {
+    const options = await studentWriteOptions(session);
+
+    const student = await apiRequest<BackendStudent>(
+      `/api/students/${encodeURIComponent(id)}`,
+      options,
+    );
+
+    if (session) {
+      await assertDocumentSession(session);
+    }
+
+    return student;
   },
 
   async createStudent(
@@ -291,6 +317,129 @@ export const studentsApi = {
       method: 'PATCH',
       body: JSON.stringify(payload),
     });
+  },
+
+  async synchronizeGuardianContact(
+    studentId: string,
+    guardianId: string,
+    payload: Partial<Pick<
+      BackendGuardian,
+      'fullName' | 'phone' | 'email' |
+      'occupation' | 'addressLine1'
+    >>,
+    session: StudentDocumentSession,
+  ): Promise<{
+    guardian: BackendGuardian;
+    linkedStudentCount: number;
+  }> {
+    if (
+      !/^[1-9]\d*$/.test(studentId) ||
+      !/^[1-9]\d*$/.test(guardianId)
+    ) {
+      throw new Error('Invalid student or guardian ID.');
+    }
+
+    if (!session) {
+      throw new Error('Authenticated session required.');
+    }
+
+    const allowed = [
+      'fullName',
+      'phone',
+      'email',
+      'occupation',
+      'addressLine1',
+    ];
+
+    const keys = Object.keys(payload);
+
+    if (
+      keys.length === 0 ||
+      keys.some((key) => !allowed.includes(key))
+    ) {
+      throw new Error('Invalid guardian contact fields.');
+    }
+
+    const options = await studentWriteOptions(session);
+
+    const result = await apiRequest<{
+      guardian: BackendGuardian;
+      linkedStudentCount: number;
+    }>(
+      `/api/students/${encodeURIComponent(studentId)}/guardians/${encodeURIComponent(guardianId)}/contact`,
+      {
+        ...options,
+        method: 'PATCH',
+        body: JSON.stringify(payload),
+      },
+    );
+
+    await assertDocumentSession(session);
+
+    if (
+      !result?.guardian ||
+      String(result.guardian.id) !== guardianId ||
+      !Number.isInteger(result.linkedStudentCount) ||
+      result.linkedStudentCount < 1
+    ) {
+      throw new Error('Unexpected synchronization response.');
+    }
+
+    return result;
+  },
+
+  async updateGuardian(
+    guardianId: string,
+    payload: Partial<Pick<
+      BackendGuardian,
+      'fullName' | 'phone' | 'email' |
+      'occupation' | 'addressLine1'
+    >>,
+    session: StudentDocumentSession,
+  ): Promise<BackendGuardian> {
+    if (!/^[1-9]\d*$/.test(guardianId)) {
+      throw new Error('Invalid guardian ID.');
+    }
+
+    if (!session) {
+      throw new Error('Authenticated session required.');
+    }
+
+    const allowed = [
+      'fullName',
+      'phone',
+      'email',
+      'occupation',
+      'addressLine1',
+    ];
+
+    const keys = Object.keys(payload);
+
+    if (
+      keys.length === 0 ||
+      keys.some((key) => !allowed.includes(key))
+    ) {
+      throw new Error('Invalid guardian update fields.');
+    }
+
+    const options = await studentWriteOptions(session);
+
+    const guardian = await apiRequest<BackendGuardian>(
+      `/api/guardians/${encodeURIComponent(guardianId)}`,
+      {
+        ...options,
+        method: 'PATCH',
+        body: JSON.stringify(payload),
+      },
+    );
+
+    await assertDocumentSession(session);
+
+    if (String(guardian.id) !== guardianId) {
+      throw new Error('Unexpected guardian record.');
+    }
+
+    return guardian;
   },
 
   async linkStudentGuardian(

@@ -11,6 +11,8 @@ export interface StatTile {
   value: string | number;
   tone?: Tone;
   icon?: IconName;
+  /** Makes the tile a button (for example, to open the list it counts). */
+  onPress?: () => void;
 }
 
 export function SummaryStrip({ items }: { items: StatTile[] }) {
@@ -18,8 +20,9 @@ export function SummaryStrip({ items }: { items: StatTile[] }) {
     <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: 16, gap: 10 }} className="mb-3">
       {items.map((s) => {
         const t = TONES[s.tone ?? 'primary'];
+        const Tile = s.onPress ? Pressable : View;
         return (
-          <View key={s.label} className="min-w-[108px] rounded-2xl border border-slate-100 dark:border-[#262038] bg-white dark:bg-[#131022] px-3 py-2.5 shadow-sm shadow-black/5">
+          <Tile key={s.label} {...(s.onPress ? { onPress: s.onPress, accessibilityRole: 'button' as const, accessibilityLabel: `${s.label}: ${s.value}` } : {})} className="min-w-[108px] rounded-2xl border border-slate-100 dark:border-[#262038] bg-white dark:bg-[#131022] px-3 py-2.5 shadow-sm shadow-black/5">
             <View className="flex-row items-center">
               {s.icon ? (
                 <View style={{ backgroundColor: t.bg }} className="mr-2 h-6 w-6 items-center justify-center rounded-lg">
@@ -33,7 +36,7 @@ export function SummaryStrip({ items }: { items: StatTile[] }) {
             <Text style={{ color: t.fg }} className="mt-1.5 text-lg font-extrabold" numberOfLines={1}>
               {s.value}
             </Text>
-          </View>
+          </Tile>
         );
       })}
     </ScrollView>

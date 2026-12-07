@@ -8,24 +8,32 @@ const USER_DATA_KEY = 'karkaii_user_data';
 const REMEMBERED_EMAIL_KEY = 'karkaii_remembered_email';
 const SESSION_ONLY_KEY = 'karkaii_session_only';
 
+// MOBILE_PERSISTENT_CLEANUP_PROTECTION
+const CLEANUP_REQUIRED_KEY = 'karkaii_cleanup_required';
+
 // Web memory fallback if running in a web browser where SecureStore isn't native
+// AUTH_STORAGE_ERROR_PROTECTION
 const webStorage = {
   getItem: (key: string): string | null => {
-    try {
-      return typeof window !== 'undefined' ? window.localStorage.getItem(key) : null;
-    } catch {
-      return null;
-    }
+    if (typeof window === 'undefined') return null;
+
+    return window.localStorage.getItem(key);
   },
+
   setItem: (key: string, value: string): void => {
-    try {
-      if (typeof window !== 'undefined') window.localStorage.setItem(key, value);
-    } catch {}
+    if (typeof window === 'undefined') {
+      throw new Error('Authentication storage is unavailable.');
+    }
+
+    window.localStorage.setItem(key, value);
   },
+
   removeItem: (key: string): void => {
-    try {
-      if (typeof window !== 'undefined') window.localStorage.removeItem(key);
-    } catch {}
+    if (typeof window === 'undefined') {
+      throw new Error('Authentication storage is unavailable.');
+    }
+
+    window.localStorage.removeItem(key);
   },
 };
 
@@ -35,9 +43,8 @@ async function getItem(key: string): Promise<string | null> {
   }
   try {
     return await SecureStore.getItemAsync(key);
-  } catch (error) {
-    console.warn(`[TokenStorage] Error reading ${key} from SecureStore:`, error);
-    return null;
+  } catch {
+    throw new Error('Unable to read secure authentication storage.');
   }
 }
 
@@ -48,8 +55,8 @@ async function setItem(key: string, value: string): Promise<void> {
   }
   try {
     await SecureStore.setItemAsync(key, value);
-  } catch (error) {
-    console.warn(`[TokenStorage] Error writing ${key} to SecureStore:`, error);
+  } catch {
+    throw new Error('Unable to save secure authentication storage.');
   }
 }
 
@@ -60,12 +67,24 @@ async function deleteItem(key: string): Promise<void> {
   }
   try {
     await SecureStore.deleteItemAsync(key);
-  } catch (error) {
-    console.warn(`[TokenStorage] Error deleting ${key} from SecureStore:`, error);
+  } catch {
+    throw new Error('Unable to clear secure authentication storage.');
   }
 }
 
 export const tokenStorage = {
+  async isCleanupRequired(): Promise<boolean> {
+    return (await getItem(CLEANUP_REQUIRED_KEY)) !== null;
+  },
+
+  async setCleanupRequired(required: boolean): Promise<void> {
+    if (required) {
+      await setItem(CLEANUP_REQUIRED_KEY, '1');
+    } else {
+      await deleteItem(CLEANUP_REQUIRED_KEY);
+    }
+  },
+
   async getAccessToken(): Promise<string | null> {
     return getItem(ACCESS_TOKEN_KEY);
   },
@@ -78,22 +97,54 @@ export const tokenStorage = {
     await setItem(ACCESS_TOKEN_KEY, accessToken);
     if (refreshToken) {
       await setItem(REFRESH_TOKEN_KEY, refreshToken);
+    } else {
+      await deleteItem(REFRESH_TOKEN_KEY);
     }
   },
 
   async clearTokens(): Promise<void> {
-    await deleteItem(ACCESS_TOKEN_KEY);
-    await deleteItem(REFRESH_TOKEN_KEY);
-    await deleteItem(USER_DATA_KEY);
+    const keys = [
+      ACCESS_TOKEN_KEY,
+      REFRESH_TOKEN_KEY,
+      USER_DATA_KEY,
+    ];
+
+    let cleanupFailed = false;
+
+    for (const key of keys) {
+      try {
+        await deleteItem(key);
+      } catch {
+        cleanupFailed = true;
+      }
+    }
+
+    if (cleanupFailed) {
+      throw new Error(
+        'Unable to completely clear authentication credentials.',
+      );
+    }
   },
 
   async getStoredUser(): Promise<AuthUser | null> {
     const raw = await getItem(USER_DATA_KEY);
     if (!raw) return null;
     try {
-      return JSON.parse(raw) as AuthUser;
+      const parsed: unknown = JSON.parse(raw);
+
+      if (
+        !parsed ||
+        typeof parsed !== 'object' ||
+        Array.isArray(parsed) ||
+        !('id' in parsed) ||
+        !('role' in parsed)
+      ) {
+        throw new Error('Invalid cached authentication user.');
+      }
+
+      return parsed as AuthUser;
     } catch {
-      return null;
+      throw new Error('Saved authentication data is invalid.');
     }
   },
 

@@ -41,6 +41,11 @@ export function userFromBackend(u: AuthUser): MockUser | null {
     email: u.email ?? '',
     phone: u.phone ?? '',
     role: mapped.role,
+    // MANDATORY_PASSWORD_FLAG_MAPPING
+    mustChangePassword:
+      typeof u.mustChangePassword === 'boolean'
+        ? u.mustChangePassword
+        : undefined,
     roleName: mapped.roleName,
     title: mapped.roleName ?? ROLES.find((r) => r.key === mapped.role)?.label ?? '',
     school: u.organization?.name ?? '',

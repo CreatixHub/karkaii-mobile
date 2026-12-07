@@ -3,6 +3,7 @@ import { tokenStorage } from './tokenStorage';
 import type {
   AuthSession,
   AuthUser,
+  ChangePasswordPayload,
   ForgotPasswordPayload,
   LoginCredentials,
   OrganizationInfo,
@@ -28,7 +29,137 @@ interface RequestOptions extends RequestInit {
 
 let refreshInFlight: Promise<string | null> | null = null;
 
+// MOBILE_REFRESH_SUSPENSION_GUARD
+let refreshSuspensionCount = 0;
+
+// MOBILE_SESSION_GENERATION_GUARD
+let sessionGeneration = 0;
+
+export function invalidateSessionRequests(): void {
+  sessionGeneration += 1;
+}
+
+export function getSessionGeneration(): number {
+  return sessionGeneration;
+}
+
+function assertSessionGeneration(expected: number): void {
+  if (sessionGeneration !== expected) {
+    throw new ApiError(
+      'Your authentication session has changed. Please try again.',
+      401,
+    );
+  }
+}
+
+export function suspendAutomaticRefresh(): () => void {
+  refreshSuspensionCount += 1;
+
+  let released = false;
+
+  return () => {
+    if (released) return;
+
+    released = true;
+    refreshSuspensionCount -= 1;
+  };
+}
+
+export async function waitForPendingRefresh(): Promise<void> {
+  const pending = refreshInFlight;
+
+  if (pending) {
+    await pending.catch(() => null);
+  }
+}
+
+export function isAutomaticRefreshSuspended(): boolean {
+  return refreshSuspensionCount > 0;
+}
+
+// MOBILE_SECURE_SESSION_CLEANUP
+let sessionCleanupInFlight: Promise<void> | null = null;
+
+export function clearLocalAuthSession(): Promise<void> {
+  if (sessionCleanupInFlight) {
+    return sessionCleanupInFlight;
+  }
+
+  const releaseRefresh = suspendAutomaticRefresh();
+
+  invalidateSessionRequests();
+
+  sessionCleanupInFlight = (async () => {
+    try {
+      // Persist cleanup intent before removing credentials.
+      let markerWriteFailed = false;
+
+      try {
+        await tokenStorage.setCleanupRequired(true);
+      } catch {
+        markerWriteFailed = true;
+      }
+
+      // Drain pending refresh writes before removing credentials.
+      await waitForPendingRefresh();
+
+      // Attempt deletion even if writing the marker failed.
+      await tokenStorage.clearTokens();
+      await tokenStorage.setSessionOnly(false);
+
+      // Verify that authentication credentials are no longer readable.
+      const [accessToken, refreshToken, storedUser, sessionOnly] =
+        await Promise.all([
+          tokenStorage.getAccessToken(),
+          tokenStorage.getRefreshToken(),
+          tokenStorage.getStoredUser(),
+          tokenStorage.isSessionOnly(),
+        ]);
+
+      if (accessToken || refreshToken || storedUser || sessionOnly) {
+        throw new ApiError(
+          'Unable to completely clear the saved session.',
+          500,
+        );
+      }
+
+      // Credentials have been removed and verified.
+      // Clear any persistent cleanup restriction.
+      await tokenStorage.setCleanupRequired(false);
+
+      if (await tokenStorage.isCleanupRequired()) {
+        throw new ApiError(
+          'Unable to complete saved session cleanup.',
+          500,
+        );
+      }
+
+      if (markerWriteFailed) {
+        // Credential deletion and read-back succeeded despite
+        // the initial marker write failure.
+      }
+    } finally {
+      invalidateSessionRequests();
+      releaseRefresh();
+    }
+  })().finally(() => {
+    sessionCleanupInFlight = null;
+  });
+
+  return sessionCleanupInFlight;
+}
+
+export async function waitForSessionCleanup(): Promise<void> {
+  const pending = sessionCleanupInFlight;
+
+  if (pending) {
+    await pending;
+  }
+}
+
 async function refreshAccessToken(): Promise<string | null> {
+  if (isAutomaticRefreshSuspended()) return null;
+
   if (refreshInFlight) return refreshInFlight;
 
   refreshInFlight = (async () => {
@@ -44,7 +175,22 @@ async function refreshAccessToken(): Promise<string | null> {
         await tokenStorage.setStoredUser(refreshResponse.user);
       }
       return refreshResponse.accessToken;
-    } catch {
+    } catch (error) {
+      // MOBILE_REFRESH_TEMPORARY_FAILURE_PROTECTION
+      // Do not erase credentials for temporary server failures.
+      if (
+        error instanceof ApiError &&
+        (
+          error.status === 0 ||
+          error.status === 408 ||
+          error.status === 409 ||
+          error.status === 429 ||
+          error.status >= 500
+        )
+      ) {
+        throw error;
+      }
+
       await tokenStorage.clearTokens();
       return null;
     }
@@ -55,9 +201,112 @@ async function refreshAccessToken(): Promise<string | null> {
   return refreshInFlight;
 }
 
+// MOBILE_AUTH_REQUEST_TIMEOUT
+const AUTH_REQUEST_TIMEOUT_MS = 15000;
+
+async function fetchWithAuthTimeout(
+  url: string,
+  options: RequestOptions,
+  authenticationRequest: boolean,
+): Promise<Response> {
+  if (!authenticationRequest) {
+    return fetch(url, options);
+  }
+
+  const controller = new AbortController();
+  const externalSignal = options.signal;
+
+  let timedOut = false;
+
+  const cancelFromCaller = () => {
+    controller.abort();
+  };
+
+  if (externalSignal?.aborted) {
+    controller.abort();
+  } else {
+    externalSignal?.addEventListener(
+      'abort',
+      cancelFromCaller,
+    );
+  }
+
+  const timer = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, AUTH_REQUEST_TIMEOUT_MS);
+
+  try {
+    const response = await fetch(url, {
+      ...options,
+      signal: controller.signal,
+    });
+
+    // Read the response body while the timeout is active.
+    const body = await response.text();
+
+    if (timedOut) {
+      throw new ApiError(
+        'The school server took too long to respond. Please try again.',
+        408,
+      );
+    }
+
+    if (controller.signal.aborted) {
+      throw new ApiError('Request cancelled.', 0);
+    }
+
+    return new Response(
+      response.status === 204 ||
+      response.status === 205 ||
+      response.status === 304
+        ? null
+        : body,
+      {
+        status: response.status,
+        statusText: response.statusText,
+        headers: response.headers,
+      },
+    );
+
+  } catch (error) {
+    if (timedOut) {
+      throw new ApiError(
+        'The school server took too long to respond. Please try again.',
+        408,
+      );
+    }
+
+    throw error;
+
+  } finally {
+    clearTimeout(timer);
+
+    externalSignal?.removeEventListener(
+      'abort',
+      cancelFromCaller,
+    );
+  }
+}
+
 export async function apiRequest<T>(endpoint: string, options: RequestOptions = {}): Promise<T> {
+  const expectedGeneration = getSessionGeneration();
+
+  const sessionBound =
+    !options.skipAuth ||
+    new Headers(options.headers ?? {}).has('Authorization');
+
+  const assertCurrentSession = () => {
+    if (sessionBound) {
+      assertSessionGeneration(expectedGeneration);
+    }
+  };
+
   const url = `${API_URL.replace(/\/$/, '')}${endpoint.startsWith('/') ? endpoint : `/${endpoint}`}`;
   const headers = new Headers(options.headers ?? {});
+
+  const authenticationRequest =
+    /^\/?api\/auth(?:\/|$)/.test(endpoint);
 
   headers.set('Content-Type', 'application/json');
   headers.set('X-Client', 'mobile');
@@ -69,13 +318,19 @@ export async function apiRequest<T>(endpoint: string, options: RequestOptions = 
     }
   }
 
+  assertCurrentSession();
+
   let response: Response;
   try {
-    response = await fetch(url, {
-      ...options,
-      headers,
-    });
+    response = await fetchWithAuthTimeout(
+      url,
+      { ...options, headers },
+      authenticationRequest,
+    );
   } catch (netError: any) {
+    if (netError instanceof ApiError) {
+      throw netError;
+    }
     throw new ApiError(
       `Unable to connect to school server (${API_URL}). Please check your Wi-Fi/network connection.`,
       0,
@@ -83,9 +338,22 @@ export async function apiRequest<T>(endpoint: string, options: RequestOptions = 
     );
   }
 
+  assertCurrentSession();
+
   // Handle 401 Unauthorized with a single shared token refresh across concurrent requests
   if (response.status === 401 && !options.skipAuth && !options.skipRefresh) {
+    if (isAutomaticRefreshSuspended()) {
+      throw new ApiError('Authentication is changing. Please try again.', 401);
+    }
+
     const newToken = await refreshAccessToken();
+
+    assertCurrentSession();
+
+    if (isAutomaticRefreshSuspended()) {
+      throw new ApiError('Authentication is changing. Please try again.', 401);
+    }
+
     if (!newToken) {
       throw new ApiError('Session expired. Please sign in again.', 401);
     }
@@ -93,18 +361,35 @@ export async function apiRequest<T>(endpoint: string, options: RequestOptions = 
     headers.set('Authorization', `Bearer ${newToken}`);
     let retryRes: Response;
     try {
-      retryRes = await fetch(url, { ...options, headers });
+      retryRes = await fetchWithAuthTimeout(
+        url,
+        { ...options, headers },
+        authenticationRequest,
+      );
     } catch (netError: any) {
+      if (netError instanceof ApiError) {
+        throw netError;
+      }
       throw new ApiError(
         `Unable to connect to school server (${API_URL}). Please check your Wi-Fi/network connection.`,
         0,
         netError
       );
     }
-    return parseResponse<T>(retryRes);
+    assertCurrentSession();
+
+    const retryData = await parseResponse<T>(retryRes);
+
+    assertCurrentSession();
+
+    return retryData;
   }
 
-  return parseResponse<T>(response);
+  const responseData = await parseResponse<T>(response);
+
+  assertCurrentSession();
+
+  return responseData;
 }
 
 export const request = apiRequest;
@@ -230,6 +515,54 @@ export const authApi = {
     return apiRequest<AuthSession>('/api/auth/switch-organization', {
       method: 'POST',
       body: JSON.stringify({ organization: organizationSlug, refreshToken }),
+    });
+  },
+
+  /**
+   * POST /api/auth/change-password
+   * Changes the authenticated account password.
+   * The backend revokes all existing sessions on success.
+   * The caller must complete local session cleanup.
+   */
+  async changePassword(
+    payload: ChangePasswordPayload,
+    expectedAccessToken: string,
+  ): Promise<void> {
+    if (!expectedAccessToken) {
+      throw new ApiError('Session expired. Please sign in again.', 401);
+    }
+
+    const activeToken = await tokenStorage.getAccessToken();
+
+    if (activeToken !== expectedAccessToken) {
+      throw new ApiError('Your session has changed. Please sign in again.', 401);
+    }
+
+    if (!payload.currentPassword || payload.currentPassword.length > 200) {
+      throw new ApiError('Enter a valid current password.', 400);
+    }
+
+    if (payload.newPassword.length < 8 || payload.newPassword.length > 128) {
+      throw new ApiError('New password must contain 8 to 128 characters.', 400);
+    }
+
+    if (payload.currentPassword === payload.newPassword) {
+      throw new ApiError('New password must be different from the current password.', 400);
+    }
+
+    // MOBILE_PASSWORD_CHANGE_NO_REPLAY
+    // Pin the request to the caller's authenticated access token.
+    await apiRequest<void>('/api/auth/change-password', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${expectedAccessToken}`,
+      },
+      body: JSON.stringify({
+        currentPassword: payload.currentPassword,
+        newPassword: payload.newPassword,
+      }),
+      skipAuth: true,
+      skipRefresh: true,
     });
   },
 

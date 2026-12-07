@@ -17,6 +17,7 @@ interface LiveStudent {
   houseName: string;
   joinedOn: string;
   address: string;
+  photoFileId: string;
 }
 
 function mapStudent(s: BackendStudent): LiveStudent {
@@ -34,12 +35,16 @@ function mapStudent(s: BackendStudent): LiveStudent {
     guardianPhone: s.fatherPhone || s.motherPhone || '',
     bloodGroup: s.bloodGroup ?? '',
     houseName: s.houseName ?? '',
+    photoFileId: s.photoFileId ? String(s.photoFileId) : '',
     joinedOn: s.admittedOn ?? '',
     address: [s.addressLine1, s.addressLine2, s.postalCode]
       .filter(Boolean)
       .join(', '),
   };
 }
+
+/** Students who have left the school: graduated (alumni) or transferred out. */
+const isLeft = (r: { status: string }) => r.status === 'alumni' || r.status === 'transferred_out';
 
 const label = (value: string) =>
   value.replace(/_/g, ' ')
@@ -51,7 +56,7 @@ export const liveStudentsCfg: ResourceConfig<LiveStudent> = {
 
   api: {
     async list() {
-      const records = await studentsApi.fetchStudents();
+      const records = await studentsApi.fetchAllStudents();
 
       if (!Array.isArray(records)) {
         throw new Error('Invalid student API response');
@@ -73,6 +78,11 @@ export const liveStudentsCfg: ResourceConfig<LiveStudent> = {
 
   searchText: (r) =>
     `${r.name} ${r.admissionNo} ${r.className} ${r.guardianName}`,
+
+  // The student's photo (initials when there is none) on each card and in the detail sheet, and a button that opens that
+  // student's full profile.
+  avatar: (r) => ({ name: r.name, photoFileId: r.photoFileId }),
+  viewProfile: { label: 'View Profile', href: (r) => `/people/student-profile?id=${encodeURIComponent(r.id)}` },
 
   code: (r) => r.admissionNo,
   title: (r) => r.name,
@@ -130,6 +140,23 @@ export const liveStudentsCfg: ResourceConfig<LiveStudent> = {
         rows.filter((r) => r.status === 'active').length,
       icon: 'user-check',
       tone: 'success',
+      view: 'active',
+    },
+    // The web Students page's "Inactive" and "Alumni / Transferred" cards: status inactive, and status alumni or
+    // transferred_out. Tapping a card opens that filtered list.
+    {
+      label: 'Inactive',
+      value: (rows) => rows.filter((r) => r.status === 'inactive').length,
+      icon: 'user-x',
+      tone: 'danger',
+      view: 'inactive',
+    },
+    {
+      label: 'Alumni / Transfer',
+      value: (rows) => rows.filter(isLeft).length,
+      icon: 'log-out',
+      tone: 'info',
+      view: 'left',
     },
   ],
 
@@ -148,6 +175,11 @@ export const liveStudentsCfg: ResourceConfig<LiveStudent> = {
       key: 'inactive',
       label: 'Inactive',
       match: (r) => r.status === 'inactive',
+    },
+    {
+      key: 'left',
+      label: 'Alumni / Transfer',
+      match: isLeft,
     },
   ],
 

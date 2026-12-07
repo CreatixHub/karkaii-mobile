@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { useRouter, type Href } from 'expo-router';
 import { ActivityIndicator, Linking, ScrollView, Share, Text, View } from 'react-native';
 import { formatDate } from '@/core/utils/date';
 import { useAuth } from '@/hooks/useAuth';
@@ -9,6 +10,7 @@ import { useToast } from '@/ui/Toast';
 import type { Tone } from '@/ui/tone';
 import { StudentAvatar } from './StudentAvatar';
 import { StudentPicker } from './StudentPicker';
+import { StudentCredentialsCard } from './StudentCredentialsCard';
 import { PANES, PROFILE_TABS, type TabKey } from './StudentProfileTabs';
 import { useStudentProfile } from './useStudentProfile';
 
@@ -40,6 +42,7 @@ function buildShareText(profile: StudentProfileBundle): string {
 export function StudentProfile({ breadcrumb }: { breadcrumb: string }) {
   const { canManage, role, isAuthenticated, user } = useAuth();
   const toast = useToast();
+  const router = useRouter();
   const { profile, options, selectedId, setSelectedId, locked, isLoading, error, emptyReason, reload } = useStudentProfile(
     role,
     isAuthenticated,
@@ -142,6 +145,26 @@ export function StudentProfile({ breadcrumb }: { breadcrumb: string }) {
             <Button small variant="secondary" icon="phone" label="Call guardian" onPress={callGuardian} style={{ flex: 1 }} />
             <Button small variant="secondary" icon="share-2" label="Share profile" onPress={share} style={{ flex: 1 }} />
           </View>
+
+          {isAuthenticated &&
+            staff &&
+            (role === 'admin' || String(role) === 'owner') &&
+            /^[1-9]\d*$/.test(String(student.id)) &&
+            String(student.id) === String(selectedId) &&
+            !isLoading &&
+            !error ? (
+              <View className="mt-2">
+                <Button
+                  icon="edit-2"
+                  label="Edit Student"
+                  onPress={() =>
+                    router.push(
+                      `/people/add-student?id=${encodeURIComponent(String(student.id))}` as Href
+                    )
+                  }
+                />
+              </View>
+          ) : null}
         </Card>
       </View>
 
@@ -173,6 +196,20 @@ export function StudentProfile({ breadcrumb }: { breadcrumb: string }) {
 
       <View className="px-4">
         <Pane profile={profile} staff={staff} onReload={reload} />
+
+        {activeTab === 'overview' &&
+          isAuthenticated &&
+          staff &&
+          (role === 'admin' || String(role) === 'owner') &&
+          /^[1-9]\d*$/.test(String(student.id)) &&
+          String(student.id) === String(selectedId) &&
+          !isLoading &&
+          !error ? (
+            <StudentCredentialsCard
+              key={`${user?.id}:${student.id}`}
+              studentId={String(student.id)}
+            />
+          ) : null}
       </View>
     </ScrollView>
   );
