@@ -1,4 +1,4 @@
-import React, { useCallback, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import {
   ActivityIndicator,
   ScrollView,
@@ -26,6 +26,10 @@ import {
 import { SelectField } from '@/ui/Fields';
 import { SegmentedTabs } from '@/ui/ListChrome';
 import { Block } from './StudentProfileTabs';
+import { LiveTeacherEditForm } from './LiveTeacherEditForm';
+import { TeacherAvatar } from './TeacherAvatar';
+import { TeacherPhotoField } from './TeacherPhotoField';
+import { getSessionGeneration } from '@/services/api/authApi';
 
 type Tab =
   | 'details'
@@ -67,7 +71,17 @@ export function LiveTeacherProfile({
   breadcrumb: string;
 }) {
   const { id } = useLocalSearchParams<{ id?: string }>();
-  const { user, role, canManage } = useAuth();
+  const {
+    user,
+    role,
+    canManage,
+    isAuthenticated,
+    passwordPolicyKnown,
+    mustChangePassword,
+    isForegroundVerificationRequired,
+    sessionRecoveryError,
+    sessionCleanupRequired,
+  } = useAuth();
 
   const requestedId =
     typeof id === 'string' ? id : undefined;
@@ -89,6 +103,69 @@ export function LiveTeacherProfile({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [reload, setReload] = useState(0);
+
+  // TEACHER_PHOTO_INTEGRATION
+
+  const [photoEditing, setPhotoEditing] = useState<{
+    teacherId: string;
+    name: string;
+    photoFileId?: string | number | null;
+    ownerId: string;
+    school: string;
+    generation: number;
+  } | null>(null);
+
+  // TEACHER_EDIT_INTEGRATION
+
+  const [editing, setEditing] = useState<{
+    teacherId: string;
+    owner: typeof user;
+    generation: number;
+  } | null>(null);
+
+  const canEditTeacher =
+    !!user &&
+    canManage &&
+    isAuthenticated &&
+    (role === 'admin' || String(role) === 'owner') &&
+    passwordPolicyKnown &&
+    !mustChangePassword &&
+    !isForegroundVerificationRequired &&
+    !sessionRecoveryError &&
+    !sessionCleanupRequired;
+
+  useEffect(() => {
+    setEditing(null);
+  }, [user, role, requestedId, canEditTeacher]);
+
+  const photoEditorAllowed =
+    !!user &&
+    isAuthenticated &&
+    canManage &&
+    (role === 'admin' || String(role) === 'owner') &&
+    passwordPolicyKnown &&
+    !mustChangePassword &&
+    !sessionRecoveryError &&
+    !sessionCleanupRequired;
+
+  useEffect(() => {
+    setPhotoEditing(null);
+  }, [
+    user?.id,
+    user?.school,
+    role,
+    requestedId,
+    photoEditorAllowed,
+  ]);
+
+  useFocusEffect(
+    useCallback(() => {
+      return () => {
+        setEditing(null);
+        setPhotoEditing(null);
+      };
+    }, [])
+  );
 
   useFocusEffect(
     useCallback(() => {
@@ -140,6 +217,67 @@ export function LiveTeacherProfile({
       };
     }, [user, allowed, requestedId, reload])
   );
+
+  // TEACHER_PHOTO_PICKER_LIFECYCLE
+  if (
+    photoEditing &&
+    photoEditorAllowed &&
+    photoEditing.ownerId === String(user?.id) &&
+    photoEditing.school === String(user?.school) &&
+    photoEditing.generation === getSessionGeneration()
+  ) {
+    return (
+      <ScrollView
+        className="flex-1 bg-[#f4f6fb] dark:bg-[#0F0C1C]"
+        contentContainerStyle={{ padding: 16 }}
+      >
+        <TeacherPhotoField
+          key={photoEditing.teacherId}
+          teacherId={photoEditing.teacherId}
+          name={photoEditing.name}
+          photoFileId={photoEditing.photoFileId}
+          onCancel={() => {
+            setPhotoEditing(null);
+            setReload(n => n + 1);
+          }}
+          onSaved={(updated) => {
+            if (
+              updated.id !== photoEditing.teacherId ||
+              photoEditing.generation !== getSessionGeneration()
+            ) return;
+
+            setPhotoEditing(null);
+            setResult(null);
+            setReload(n => n + 1);
+          }}
+        />
+      </ScrollView>
+    );
+  }
+
+  if (
+    editing &&
+    allowed &&
+    canEditTeacher &&
+    editing.owner === user &&
+    editing.generation === getSessionGeneration()
+  ) {
+    return (
+      <LiveTeacherEditForm
+        key={editing.teacherId}
+        teacherId={editing.teacherId}
+        onCancel={() => {
+          setEditing(null);
+          setReload(n => n + 1);
+        }}
+        onSaved={() => {
+          setEditing(null);
+          setResult(null);
+          setReload(n => n + 1);
+        }}
+      />
+    );
+  }
 
   if (!allowed) {
     return (
@@ -223,7 +361,10 @@ export function LiveTeacherProfile({
           label="Active Teacher"
           value={teacher ? String(teacher.id) : ''}
           options={options}
-          onChange={(v) => setPicked(v)}
+          onChange={(v) => {
+            setPhotoEditing(null);
+            setPicked(v);
+          }}
         />
 
         <Text className="mb-2 text-xs text-slate-500">
@@ -248,15 +389,12 @@ export function LiveTeacherProfile({
           <>
             <Card>
               <View className="flex-row items-center">
-                <View className="mr-3 h-12 w-12 items-center justify-center rounded-full bg-blue-100">
-                  <Text className="text-base font-bold text-blue-700">
-                    {nameOf(teacher)
-                      .split(/\s+/)
-                      .slice(0, 2)
-                      .map((n) => n[0])
-                      .join('')
-                      .toUpperCase()}
-                  </Text>
+                <View className="mr-3">
+                  <TeacherAvatar
+                    name={nameOf(teacher)}
+                    photoFileId={teacher.photoFileId}
+                    size={56}
+                  />
                 </View>
 
                 <View className="flex-1">
@@ -283,6 +421,57 @@ export function LiveTeacherProfile({
                 </Text>
               </View>
             </Card>
+
+            {canEditTeacher ? (
+              <View className="mt-3">
+                <Button
+                  label={teacher.photoFileId
+                    ? 'Change Photo'
+                    : 'Upload Photo'}
+                  icon="camera"
+                  onPress={() => {
+                    if (
+                      !canEditTeacher ||
+                      result?.owner !== user
+                    ) return;
+
+                    setPhotoEditing({
+                      teacherId: String(teacher.id),
+                      name: nameOf(teacher),
+                      photoFileId: teacher.photoFileId,
+                      ownerId: String(user?.id),
+                      school: String(user?.school),
+                      generation: getSessionGeneration(),
+                    });
+                  }}
+                  style={{ marginBottom: 10 }}
+                />
+              </View>
+            ) : null}
+
+            {canEditTeacher && !photoEditing ? (
+              <View className="mt-3">
+                <Button
+                  label="Edit Teacher"
+                  icon="edit"
+                  onPress={() => {
+                    if (
+                      !canEditTeacher ||
+                      result?.owner !== user ||
+                      teacher.staffType !== 'teaching'
+                    ) {
+                      return;
+                    }
+
+                    setEditing({
+                      teacherId: String(teacher.id),
+                      owner: user,
+                      generation: getSessionGeneration(),
+                    });
+                  }}
+                />
+              </View>
+            ) : null}
 
             <View className="my-3">
               <SegmentedTabs

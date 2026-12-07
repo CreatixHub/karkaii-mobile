@@ -43,6 +43,11 @@ export function RecordCard<T extends Entity>({
             {selected ? <Feather name="check" size={13} color="#fff" /> : null}
           </View>
         ) : null}
+        {cfg.cardAvatar ? (
+          <View className="mr-3 shrink-0">
+            {cfg.cardAvatar(row)}
+          </View>
+        ) : null}
         <View className="flex-1 pr-2">
           {code ? <Text className="mb-0.5 text-[10px] font-bold uppercase tracking-wide text-slate-400 dark:text-[#8b879b]">{code}</Text> : null}
           <Text className="text-[15px] font-bold text-[#1b2240] dark:text-[#EFEFF2]" numberOfLines={2}>
