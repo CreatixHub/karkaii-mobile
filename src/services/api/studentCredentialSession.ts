@@ -44,9 +44,12 @@ function assertSecureConnection(): void {
     );
 
   if (!secure && !development) {
+    // Raised on the phone before any request is made, so the screen can say what is really wrong
+    // (see `clientGuard`) instead of reporting a server permission problem.
     throw new ApiError(
-      'A secure school server connection is required.',
+      'Login credentials open only over a secure (HTTPS) school server connection. This app is connected to an unencrypted address, so nothing was requested. Use an https:// server address (EXPO_PUBLIC_API_URL), or a local http://<LAN-IP>:5000 server in a development build.',
       403,
+      { clientGuard: true },
     );
   }
 }
@@ -94,6 +97,7 @@ function assertAdministrator(
     throw new ApiError(
       'Only administrators can manage login credentials.',
       403,
+      { clientGuard: true },
     );
   }
 
@@ -107,6 +111,7 @@ function assertAdministrator(
     throw new ApiError(
       'Student editing permission is required.',
       403,
+      { clientGuard: true },
     );
   }
 
@@ -114,8 +119,30 @@ function assertAdministrator(
     throw new ApiError(
       'Complete your own password verification first.',
       403,
+      { clientGuard: true },
     );
   }
+}
+
+/**
+ * What to tell the person when the credential lookup fails. A check made on the phone before any request (insecure
+ * connection, role, permission) says what it is; only a real 403 from the server means access is genuinely not permitted.
+ */
+export function credentialLookupErrorMessage(cause: unknown): string {
+  const status = cause instanceof ApiError ? cause.status : 0;
+  const clientGuard =
+    cause instanceof ApiError &&
+    (cause.data as { clientGuard?: boolean } | undefined)?.clientGuard === true;
+
+  return clientGuard
+    ? (cause as ApiError).message
+    : status === 401
+      ? 'Session expired. Please sign in again.'
+      : status === 403
+        ? 'Credential access is not permitted.'
+        : status === 429
+          ? 'Too many requests. Please wait.'
+          : 'Unable to verify login credentials. Please try again.';
 }
 
 export async function assertCredentialSession(

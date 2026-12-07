@@ -65,6 +65,8 @@ export interface StatDef<T> {
   value: (rows: T[]) => string | number;
   tone?: Tone;
   icon?: IconName;
+  /** Key of one of the page's `views`: tapping the card opens that filtered list. */
+  view?: string;
 }
 
 export interface ViewDef<T> {
@@ -176,6 +178,11 @@ export interface ResourceConfig<T extends Entity> {
   searchText: (r: T) => string;
   /** Row-level visibility for the signed-in user (students see only their own records, etc.). Mirrors API scoping. */
   rowScope?: (r: T, user: MockUser | null) => boolean;
+
+  /** Shows a round picture on each card and at the top of the detail sheet (a name for the initials, and a photo file id). */
+  avatar?: (r: T) => { name: string; photoFileId?: string };
+  /** Adds a button at the bottom of the detail sheet that opens another screen for this record (e.g. its full profile). */
+  viewProfile?: { label?: string; href: (r: T) => string };
 
   // Card
   /** Optional leading avatar for resource cards. */

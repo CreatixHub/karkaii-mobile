@@ -4,6 +4,7 @@ import { Feather } from '@expo/vector-icons';
 import { Pill, ProgressBar } from '@/ui/basics';
 import { TONES } from '@/ui/tone';
 import type { Entity } from '@/core/store/store';
+import { RecordAvatar } from './RecordAvatar';
 import type { ResourceConfig } from './types';
 
 export function RecordCard<T extends Entity>({
@@ -26,6 +27,7 @@ export function RecordCard<T extends Entity>({
   const progress = cfg.progress?.(row);
   const code = cfg.code?.(row);
   const subtitle = cfg.subtitle?.(row);
+  const avatar = cfg.avatar?.(row);
   const facts = cfg.facts
     .map((f) => ({ label: f.label, value: f.value(row) }))
     .filter((f) => f.value !== undefined && f.value !== null && f.value !== '');
