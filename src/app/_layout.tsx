@@ -17,6 +17,41 @@ import { DataProvider } from '@/core/DataProvider';
 import { ThemeProvider } from '@/theme/ThemeProvider';
 import { ToastProvider } from '@/ui/Toast';
 
+function ForegroundVerifyingChip() {
+  const [show, setShow] = useState(false);
+
+  React.useEffect(() => {
+    const timer = setTimeout(() => setShow(true), 700);
+    return () => clearTimeout(timer);
+  }, []);
+
+  return (
+    <View
+      style={{ flex: 1, alignItems: 'center', justifyContent: 'flex-end', paddingBottom: 96 }}
+      accessibilityViewIsModal
+    >
+      {show ? (
+        <View
+          style={{
+            flexDirection: 'row',
+            alignItems: 'center',
+            backgroundColor: '#FFFFFF',
+            borderRadius: 999,
+            paddingVertical: 10,
+            paddingHorizontal: 16,
+            elevation: 6,
+          }}
+        >
+          <ActivityIndicator size="small" color="#2563EB" />
+          <Text style={{ marginLeft: 10, color: '#334155', fontWeight: '600' }}>
+            Verifying session...
+          </Text>
+        </View>
+      ) : null}
+    </View>
+  );
+}
+
 // MOBILE_FOREGROUND_ACCESS_RESTRICTION
 function RootNavigator() {
   const {
@@ -128,8 +163,19 @@ function RootNavigator() {
         </Stack.Protected>
       </Stack>
 
+      {/* Routine re-verification (e.g. back from the photo picker): an invisible touch blocker with a small, delayed spinner instead of a full screen. */}
       <Modal
-        visible={verificationRequired}
+        visible={verificationRequired && !recoveryRequired && !recoveryBusy}
+        transparent
+        animationType="none"
+        onRequestClose={() => {}}
+      >
+        <ForegroundVerifyingChip />
+      </Modal>
+
+      {/* Full-screen state only when verification genuinely failed or recovery is running. */}
+      <Modal
+        visible={recoveryRequired || recoveryBusy}
         transparent={false}
         animationType="none"
         presentationStyle="fullScreen"

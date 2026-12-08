@@ -1,12 +1,14 @@
 import React, {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
 } from 'react';
 
 import {
   ActivityIndicator,
+  Alert,
   AppState,
   Pressable,
   ScrollView,
@@ -16,6 +18,8 @@ import {
 } from 'react-native';
 
 import { useFocusEffect } from 'expo-router';
+import { TeacherStatusPanel, isRestrictedStatus } from './TeacherStatusPanel';
+import type { TeacherStatus } from '@/services/api/staffApi';
 import { useAuth } from '@/hooks/useAuth';
 
 import {
@@ -123,6 +127,11 @@ export function LiveTeacherEditForm({
   const [values, setValues] =
     useState<Values | null>(null);
 
+  // Employment status lives in the same form state and is saved by the single Save changes button.
+  const [status, setStatus] = useState<TeacherStatus>('active');
+  const [leftOn, setLeftOn] = useState('');
+  const [leftReason, setLeftReason] = useState('');
+
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
@@ -166,6 +175,9 @@ export function LiveTeacherEditForm({
     }
   }, []);
 
+  // The verification still runs; it just starts by itself instead of waiting for a button press.
+  const loadRef = useRef<() => void>(() => {});
+
   useEffect(() => {
     mountedRef.current = true;
 
@@ -174,6 +186,8 @@ export function LiveTeacherEditForm({
       state => {
         if (state !== 'active') {
           clear();
+        } else if (focusedRef.current) {
+          loadRef.current();
         }
       },
     );
@@ -188,11 +202,13 @@ export function LiveTeacherEditForm({
 
   useEffect(() => {
     clear();
+    if (focusedRef.current) loadRef.current();
   }, [identity, allowed, clear]);
 
   useFocusEffect(
     useCallback(() => {
       focusedRef.current = true;
+      loadRef.current();
 
       return () => {
         focusedRef.current = false;
@@ -252,6 +268,9 @@ export function LiveTeacherEditForm({
 
       setProfile(result);
       setValues(profileValues(result));
+      setStatus((result.status as TeacherStatus) ?? 'active');
+      setLeftOn('');
+      setLeftReason('');
       setReloadRequired(false);
 
     } catch {
@@ -270,7 +289,15 @@ export function LiveTeacherEditForm({
     }
   };
 
-  const save = async () => {
+
+  // Layout effects run before the passive effects that call loadRef on mount/focus.
+  useLayoutEffect(() => {
+    loadRef.current = () => {
+      void load();
+    };
+  });
+
+  const save = async (confirmed = false) => {
     const session = sessionRef.current;
 
     if (
@@ -312,6 +339,34 @@ export function LiveTeacherEditForm({
     }
 
     const changes = buildChanges(profile, values);
+    const savedStatus = profile.status ?? 'active';
+
+    if (status !== savedStatus) {
+      if (status === 'left' && !/^\d{4}-\d{2}-\d{2}$/.test(leftOn.trim())) {
+        setError('Enter the last working date as YYYY-MM-DD.');
+        return;
+      }
+
+      changes.status = status;
+
+      if (status === 'left') {
+        changes.leftOn = leftOn.trim();
+        changes.leftReason = leftReason.trim() || null;
+      }
+
+      if (isRestrictedStatus(status) && !confirmed) {
+        Alert.alert(
+          'Confirm Status Change',
+          `Change employment status to ${status.replace(/_/g, ' ')}? ` +
+            'School access and attendance marking will be restricted.',
+          [
+            { text: 'Cancel', style: 'cancel' },
+            { text: 'Confirm', style: 'destructive', onPress: () => void save(true) },
+          ],
+        );
+        return;
+      }
+    }
 
     if (!Object.keys(changes).length) {
       setError('No changes to save.');
@@ -355,7 +410,6 @@ export function LiveTeacherEditForm({
         e instanceof TeacherProfileReloadRequiredError ||
         !(e instanceof ApiError) ||
         e.status === 401 ||
-        e.status === 403 ||
         e.status === 404 ||
         e.status === 409
       ) {
@@ -446,9 +500,21 @@ export function LiveTeacherEditForm({
               </View>
             ))}
 
+            <TeacherStatusPanel
+              key={profile.id}
+              savedStatus={profile.status ?? 'active'}
+              selected={status}
+              onSelect={setStatus}
+              leftOn={leftOn}
+              onLeftOn={setLeftOn}
+              leftReason={leftReason}
+              onLeftReason={setLeftReason}
+              disabled={saving || loading}
+            />
+
             <Pressable
               disabled={saving || loading}
-              onPress={save}
+              onPress={() => void save()}
               className="mt-5 rounded-xl bg-blue-600 p-4"
             >
               {saving ? (
@@ -460,19 +526,21 @@ export function LiveTeacherEditForm({
               )}
             </Pressable>
           </>
+        ) : loading ? (
+          <View className="mt-6 items-center">
+            <ActivityIndicator color="#2563eb" />
+            <Text className="mt-2 text-xs text-slate-500">
+              Loading teacher details...
+            </Text>
+          </View>
         ) : (
           <Pressable
-            disabled={loading || saving}
             onPress={load}
             className="mt-4 rounded-xl bg-blue-600 p-4"
           >
-            {loading || saving ? (
-              <ActivityIndicator color="#ffffff" />
-            ) : (
-              <Text className="text-center font-bold text-white">
-                Load verified teacher profile
-              </Text>
-            )}
+            <Text className="text-center font-bold text-white">
+              Reload teacher details
+            </Text>
           </Pressable>
         )}
 

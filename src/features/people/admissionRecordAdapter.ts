@@ -24,12 +24,9 @@ export type LiveAdmissionRecord = AdmissionRecord & {
   backendStatus: string;
   backendSource: string;
   className: string;
-  /** The admission's uploaded photo file id ('' when there is none). */
-  photoFileId: string;
 };
 
 type BackendRecord = ApiAdmission & {
-  photoFileId?: string | number | null;
   className?: string;
   applicationFee?: string | number | null;
   feePaid?: boolean;
@@ -138,8 +135,6 @@ export function toAdmissionRecord(
     documents: [],
     activity: [],
     notes: [],
-
-    photoFileId: record.photoFileId == null ? '' : String(record.photoFileId),
 
     archived: false,
     studentId: record.studentId

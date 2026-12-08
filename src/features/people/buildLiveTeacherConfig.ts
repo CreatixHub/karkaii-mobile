@@ -1,6 +1,5 @@
 import React from 'react';
 import { TeacherAvatar } from './TeacherAvatar';
-import { TeacherStatusPanel } from './TeacherStatusPanel';
 import type { ResourceConfig } from '@/features/engine/types';
 import { staffApi } from '@/services/api/staffApi';
 import type { BackendStaff } from '@/services/api/staffApi';
@@ -267,16 +266,6 @@ export const liveTeachersCfg: ResourceConfig<LiveTeacher> = {
       compare: (a, b) => b.joinedOn.localeCompare(a.joinedOn),
     },
   ],
-
-  liveExtra: (r, ctx) =>
-    React.createElement(TeacherStatusPanel, {
-      key: r.id,
-      teacherId: r.id,
-      teacherName: r.name,
-      currentStatus: r.status,
-      canManage: ctx.canManage && ctx.role === 'admin',
-      refresh: ctx.refresh,
-    }),
 
   form: [],
   actions: [],
