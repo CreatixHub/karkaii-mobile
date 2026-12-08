@@ -110,6 +110,12 @@ export const liveTeachersCfg: ResourceConfig<LiveTeacher> = {
     },
   },
 
+  // Same pattern as the Students page: a button on the detail sheet that opens THIS teacher's profile (?id=).
+  viewProfile: {
+    label: 'View Profile',
+    href: (r) => `/people/teacher-profile?id=${encodeURIComponent(r.id)}`,
+  },
+
   searchPlaceholder: 'Search teacher, ID, subject or email',
 
   searchText: (r) =>

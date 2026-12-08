@@ -49,6 +49,10 @@ export function RecordCard<T extends Entity>({
           <View className="mr-3 shrink-0">
             {cfg.cardAvatar(row)}
           </View>
+        ) : avatar ? (
+          <View className="mr-3 shrink-0">
+            <RecordAvatar name={avatar.name} photoFileId={avatar.photoFileId} size={44} />
+          </View>
         ) : null}
         <View className="flex-1 pr-2">
           {code ? <Text className="mb-0.5 text-[10px] font-bold uppercase tracking-wide text-slate-400 dark:text-[#8b879b]">{code}</Text> : null}
