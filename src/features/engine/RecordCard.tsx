@@ -45,8 +45,12 @@ export function RecordCard<T extends Entity>({
             {selected ? <Feather name="check" size={13} color="#fff" /> : null}
           </View>
         ) : null}
-        {avatar ? (
-          <View className="mr-3">
+        {cfg.cardAvatar ? (
+          <View className="mr-3 shrink-0">
+            {cfg.cardAvatar(row)}
+          </View>
+        ) : avatar ? (
+          <View className="mr-3 shrink-0">
             <RecordAvatar name={avatar.name} photoFileId={avatar.photoFileId} size={44} />
           </View>
         ) : null}

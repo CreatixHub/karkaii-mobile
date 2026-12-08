@@ -185,6 +185,8 @@ export interface ResourceConfig<T extends Entity> {
   viewProfile?: { label?: string; href: (r: T) => string };
 
   // Card
+  /** Optional leading avatar for resource cards. */
+  cardAvatar?: (r: T) => React.ReactNode;
   code?: (r: T) => string | undefined;
   title: (r: T) => string;
   subtitle?: (r: T) => string | undefined;

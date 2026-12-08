@@ -1,4 +1,5 @@
 import React from 'react';
+import { TeacherAvatar } from './TeacherAvatar';
 import { TeacherStatusPanel } from './TeacherStatusPanel';
 import type { ResourceConfig } from '@/features/engine/types';
 import { staffApi } from '@/services/api/staffApi';
@@ -87,6 +88,13 @@ export const liveTeachersCfg: ResourceConfig<LiveTeacher> = {
   entity: 'Teacher',
   collection: 'teachers',
 
+  cardAvatar: (r) =>
+    React.createElement(TeacherAvatar, {
+      name: r.name,
+      photoFileId: r.photoFileId,
+      size: 48,
+    }),
+
   api: {
     async list() {
       const records = await staffApi.fetchTeachers();
@@ -100,6 +108,12 @@ export const liveTeachersCfg: ResourceConfig<LiveTeacher> = {
     async update() {
       throw new Error('Live teacher editing is not enabled yet');
     },
+  },
+
+  // Same pattern as the Students page: a button on the detail sheet that opens THIS teacher's profile (?id=).
+  viewProfile: {
+    label: 'View Profile',
+    href: (r) => `/people/teacher-profile?id=${encodeURIComponent(r.id)}`,
   },
 
   searchPlaceholder: 'Search teacher, ID, subject or email',
