@@ -99,7 +99,16 @@ async function normalizeAsset(
     throw new ApiError('Photo exceeds 5 MB.', 400);
   }
 
-  const blob = new ExpoFile(asset.uri);
+  // The picker reports the size; fall back to the file only when it does not (and never fail the pick over it).
+  let size = asset.fileSize ?? 0;
+
+  if (!size) {
+    try {
+      size = new ExpoFile(asset.uri).size;
+    } catch {
+      size = 0;
+    }
+  }
 
   const suffix =
     mimeType === 'image/png'
@@ -112,7 +121,7 @@ async function normalizeAsset(
     uri: asset.uri,
     name: `teacher-photo-${Date.now()}.${suffix}`,
     mimeType,
-    size: blob.size,
+    size,
   };
 
   validatePhoto(photo);
@@ -124,53 +133,20 @@ async function sendPhoto(
   url: string,
   token: string,
   mimeType: string,
-  body: ExpoFile,
+  uri: string,
+  expectedSize: number,
 ): Promise<{ status: number; text: string }> {
-  const bytes = await body.bytes();
+  // Android refuses expo-file-system reads of picked content:// files ("Missing 'READ' permission"), so the
+  // picked file is read through fetch() as a Blob, exactly like the student photo upload. The server checks the
+  // real image type from the first bytes.
+  const body = await (await fetch(uri)).blob();
 
   if (
-    bytes.length !== body.size ||
-    bytes.length <= 0 ||
-    bytes.length > MAX_TEACHER_PHOTO_BYTES
+    body.size <= 0 ||
+    body.size > MAX_TEACHER_PHOTO_BYTES ||
+    (expectedSize > 0 && body.size !== expectedSize)
   ) {
     throw new ApiError('Invalid local image bytes.', 400);
-  }
-
-  const jpeg =
-    bytes[0] === 0xff &&
-    bytes[1] === 0xd8 &&
-    bytes[2] === 0xff;
-
-  const png =
-    bytes[0] === 0x89 &&
-    bytes[1] === 0x50 &&
-    bytes[2] === 0x4e &&
-    bytes[3] === 0x47;
-
-  const webp =
-    bytes[0] === 0x52 &&
-    bytes[1] === 0x49 &&
-    bytes[2] === 0x46 &&
-    bytes[3] === 0x46 &&
-    bytes[8] === 0x57 &&
-    bytes[9] === 0x45 &&
-    bytes[10] === 0x42 &&
-    bytes[11] === 0x50;
-
-  if (
-    (mimeType === 'image/jpeg' && !jpeg) ||
-    (mimeType === 'image/png' && !png) ||
-    (mimeType === 'image/webp' && !webp)
-  ) {
-    throw new ApiError('Invalid image content.', 400);
-  }
-
-  if (__DEV__) {
-    console.log('[PHOTO NATIVE BYTES]', {
-      size: bytes.length,
-      mimeType,
-      signatureValid: true,
-    });
   }
 
   return new Promise((resolve, reject) => {
@@ -201,10 +177,7 @@ async function sendPhoto(
       new ApiError('Photo upload cancelled.', 0),
     );
 
-    const buffer = new ArrayBuffer(bytes.length);
-    new Uint8Array(buffer).set(bytes);
-
-    xhr.send(buffer);
+    xhr.send(body);
   });
 }
 
@@ -216,31 +189,11 @@ async function upload(
 
   await assertTeacherProfileSession(session);
 
-  const blob = new ExpoFile(photo.uri);
-
-  if (__DEV__) {
-    console.log('[PHOTO BYTE CHECK]', {
-      expectedSize: photo.size,
-      actualSize: blob.size,
-      declaredMime: photo.mimeType,
-      blobMime: blob.type,
-    });
-  }
-
-  if (
-    blob.size !== photo.size ||
-    blob.size <= 0 ||
-    blob.size > MAX_TEACHER_PHOTO_BYTES
-  ) {
-    throw new ApiError(
-      'Selected photo changed or exceeds the size limit.',
-      400,
-    );
-  }
-
   const url =
     `${API_URL.replace(/\/$/, '')}/api/files` +
-    `?purpose=staff_photo` +
+    // The backend's accepted image purposes are admission_photo / student_photo; student_photo is the one an
+    // administrator (students.edit) may use, and the stored file is then linked to the teacher via staff.photoFileId.
+    `?purpose=student_photo` +
     `&filename=${encodeURIComponent(photo.name)}`;
 
   await assertTeacherProfileSession(session);
@@ -249,7 +202,8 @@ async function upload(
     url,
     session.accessToken,
     photo.mimeType,
-    blob,
+    photo.uri,
+    photo.size,
   );
 
   await assertTeacherProfileSession(session);
@@ -304,15 +258,12 @@ async function associate(
 
   try {
     const result = await apiRequest<TeacherPhotoResult>(
-      `/api/staff/${teacherId}/photo`,
+      `/api/staff/${teacherId}`,
       {
         ...options,
         method: 'PATCH',
         signal: controller.signal,
-        body: JSON.stringify({
-          expectedUpdatedAt,
-          photoFileId,
-        }),
+        body: JSON.stringify({ photoFileId }),
       },
     );
 

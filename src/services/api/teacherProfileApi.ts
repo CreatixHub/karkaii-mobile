@@ -180,10 +180,9 @@ export const teacherProfileApi = {
     }
 
     // Capture the payload before any asynchronous work.
-    const payload = JSON.stringify({
-      expectedUpdatedAt,
-      changes: Object.fromEntries(entries),
-    });
+    // The backend takes the changed fields directly on PATCH /api/staff/:id (there is no /profile route and no
+    // server-side revision check); `expectedUpdatedAt` is still used below to confirm the saved row is newer.
+    const payload = JSON.stringify(Object.fromEntries(entries));
 
     if (mutationInProgress) {
       throw new ApiError(
@@ -211,7 +210,7 @@ export const teacherProfileApi = {
       dispatched = true;
 
       const result = await apiRequest<EditableTeacherProfile>(
-        `/api/staff/${encodeURIComponent(id)}/profile`,
+        `/api/staff/${encodeURIComponent(id)}`,
         {
           ...options,
           method: 'PATCH',
