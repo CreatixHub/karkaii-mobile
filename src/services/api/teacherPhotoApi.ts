@@ -129,6 +129,45 @@ async function normalizeAsset(
   return photo;
 }
 
+function readHead(blob: Blob): Promise<Uint8Array | null> {
+  return new Promise((resolve) => {
+    try {
+      const reader = new FileReader();
+
+      reader.onload = () => {
+        try {
+          const data = String(reader.result ?? '');
+          const binary = atob(data.slice(data.indexOf(',') + 1));
+          resolve(Uint8Array.from(binary, (c) => c.charCodeAt(0)));
+        } catch {
+          resolve(null);
+        }
+      };
+      reader.onerror = () => resolve(null);
+      reader.readAsDataURL(blob.slice(0, 16));
+    } catch {
+      resolve(null);
+    }
+  });
+}
+
+/** 'ok' for JPEG/PNG/WebP, otherwise a short name of what the bytes look like. */
+function sniffFormat(b: Uint8Array): string {
+  const ascii = (from: number, to: number) =>
+    String.fromCharCode(...Array.from(b.slice(from, to)));
+
+  if (b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return 'ok';
+  if (b[0] === 0x89 && ascii(1, 4) === 'PNG') return 'ok';
+  if (ascii(0, 4) === 'RIFF' && ascii(8, 12) === 'WEBP') return 'ok';
+  if (ascii(4, 8) === 'ftyp') {
+    const brand = ascii(8, 12);
+    return /^(heic|heix|hevc|mif1|msf1)$/.test(brand) ? 'HEIC/HEIF' : brand === 'avif' ? 'AVIF' : 'an unsupported media format';
+  }
+  if (ascii(0, 3) === 'GIF') return 'GIF';
+  if (b.length === 0) return 'unknown';
+  return 'an unrecognised file format';
+}
+
 async function sendPhoto(
   url: string,
   token: string,
@@ -139,31 +178,63 @@ async function sendPhoto(
   // Android refuses expo-file-system reads of picked content:// files ("Missing 'READ' permission"), so the
   // picked file is read through fetch() as a Blob, exactly like the student photo upload. The server checks the
   // real image type from the first bytes.
-  let body: Blob;
+  // fetch(file://...) can answer with the text "File not found" (HTTP 200) instead of failing, which then got
+  // uploaded as if it were the image. Read the picked cache file directly first, and use fetch only as a fallback
+  // that must report a real success.
+  let body: Blob | Uint8Array;
+  let reason = '';
 
   try {
-    body = await (await fetch(uri)).blob();
-  } catch {
-    throw new ApiError(
-      'The selected image could not be read from this device. Choose it again.',
-      400,
-    );
+    body = new Uint8Array(await new ExpoFile(uri).arrayBuffer());
+  } catch (fileError) {
+    reason = fileError instanceof Error ? fileError.message : String(fileError);
+
+    try {
+      const res = await fetch(uri);
+
+      if (!res.ok) {
+        throw new Error(`HTTP ${res.status}`);
+      }
+
+      body = await res.blob();
+    } catch (fetchError) {
+      throw new ApiError(
+        'The selected image could not be read from this device. Choose it again. ' +
+          `[${uri.slice(0, 12)}… ${reason} | ${fetchError instanceof Error ? fetchError.message : ''}]`,
+        400,
+      );
+    }
   }
 
   // The size the picker reported can legitimately differ from the file it hands over (re-encoded or
   // orientation-corrected copy), so only the bytes actually read are checked.
-  if (body.size <= 0) {
+  const byteCount = body instanceof Uint8Array ? body.byteLength : body.size;
+
+  if (byteCount <= 0) {
     throw new ApiError(
       'The selected image is empty or unreadable. Choose a different photo.',
       400,
     );
   }
 
-  if (body.size > MAX_TEACHER_PHOTO_BYTES) {
+  if (byteCount > MAX_TEACHER_PHOTO_BYTES) {
     throw new ApiError('Photo exceeds 5 MB.', 400);
   }
 
   void expectedSize;
+
+  // The server accepts an image only by its real first bytes, whatever the picker called it. Check the same here so
+  // an HEIC/AVIF/other file labelled "image/jpeg" gets a clear message instead of a bare server rejection.
+  const head = body instanceof Uint8Array ? body.slice(0, 16) : await readHead(body);
+  const detected = head ? sniffFormat(head) : 'unknown';
+
+  if (detected !== 'ok' && detected !== 'unknown') {
+    throw new ApiError(
+      `This photo is stored as ${detected}, which the server cannot accept. Choose a JPG, PNG or WebP image. ` +
+        `[size ${body instanceof Uint8Array ? body.byteLength : body.size}, first bytes ${Array.from(head ?? []).slice(0, 12).map((x) => x.toString(16).padStart(2, '0')).join(' ')}]`,
+      400,
+    );
+  }
 
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();

@@ -18,6 +18,9 @@ import {
 } from 'react-native';
 
 import { useFocusEffect } from 'expo-router';
+import { TeacherEditPhotoField } from './TeacherEditPhotoField';
+import type { SelectedTeacherPhoto } from '@/services/api/teacherPhotoApi';
+import { teacherPhotoApi } from '@/services/api/teacherPhotoApi';
 import { TeacherStatusPanel, isRestrictedStatus } from './TeacherStatusPanel';
 import type { TeacherStatus } from '@/services/api/staffApi';
 import { useAuth } from '@/hooks/useAuth';
@@ -132,6 +135,7 @@ export function LiveTeacherEditForm({
   const [leftOn, setLeftOn] = useState('');
   const [leftReason, setLeftReason] = useState('');
 
+  const [photo, setPhoto] = useState<SelectedTeacherPhoto | null>(null);
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
@@ -368,6 +372,11 @@ export function LiveTeacherEditForm({
       }
     }
 
+    if (photo) {
+      // Uploaded below, just before the single PATCH; this only marks that a change exists.
+      changes.photoFileId = '1';
+    }
+
     if (!Object.keys(changes).length) {
       setError('No changes to save.');
       return;
@@ -385,6 +394,14 @@ export function LiveTeacherEditForm({
 
       if (!isCurrent(revision, expectedIdentity)) {
         return;
+      }
+
+      if (photo) {
+        changes.photoFileId = await teacherPhotoApi.uploadOnly(photo, session);
+
+        if (!isCurrent(revision, expectedIdentity)) {
+          return;
+        }
       }
 
       await teacherProfileApi.updateProfile(
@@ -468,6 +485,15 @@ export function LiveTeacherEditForm({
             <Text className="mt-2 text-slate-500">
               Employee ID: {profile.employeeNo}
             </Text>
+
+            <TeacherEditPhotoField
+              key={profile.id}
+              photo={photo}
+              existingFileId={profile.photoFileId}
+              name={[profile.firstName, profile.lastName].filter(Boolean).join(' ')}
+              disabled={saving || loading}
+              onChange={setPhoto}
+            />
 
             {fields.map(([key, label]) => (
               <View key={key} className="mt-4">

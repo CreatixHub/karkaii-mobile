@@ -421,33 +421,6 @@ export function LiveTeacherProfile({
               </View>
             </Card>
 
-            {canEditTeacher ? (
-              <View className="mt-3">
-                <Button
-                  label={teacher.photoFileId
-                    ? 'Change Photo'
-                    : 'Upload Photo'}
-                  icon="camera"
-                  onPress={() => {
-                    if (
-                      !canEditTeacher ||
-                      result?.owner !== user
-                    ) return;
-
-                    setPhotoEditing({
-                      teacherId: String(teacher.id),
-                      name: nameOf(teacher),
-                      photoFileId: teacher.photoFileId,
-                      ownerId: String(user?.id),
-                      school: String(user?.school),
-                      generation: getSessionGeneration(),
-                    });
-                  }}
-                  style={{ marginBottom: 10 }}
-                />
-              </View>
-            ) : null}
-
             {canEditTeacher && !photoEditing ? (
               <View className="mt-3">
                 <Button
