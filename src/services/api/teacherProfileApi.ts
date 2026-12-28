@@ -17,6 +17,10 @@ export interface TeacherProfileChanges {
   email?: string | null;
   emergencyContactName?: string | null;
   emergencyContactPhone?: string | null;
+  /** Employment status is saved in the same PATCH as the other fields (the backend checks the business rules). */
+  status?: 'active' | 'inactive' | 'on_leave' | 'suspended' | 'left';
+  leftOn?: string | null;
+  leftReason?: string | null;
 }
 
 export interface EditableTeacherProfile extends BackendStaff {
@@ -38,6 +42,17 @@ const allowedFields = new Set([
   'email',
   'emergencyContactName',
   'emergencyContactPhone',
+  'status',
+  'leftOn',
+  'leftReason',
+]);
+
+const employmentStatuses = new Set([
+  'active',
+  'inactive',
+  'on_leave',
+  'suspended',
+  'left',
 ]);
 
 function validateId(id: string): void {
@@ -173,7 +188,12 @@ export const teacherProfileApi = {
         !allowedFields.has(key) ||
         (typeof value !== 'string' && value !== null) ||
         (key === 'firstName' &&
-          (typeof value !== 'string' || !value.trim()))
+          (typeof value !== 'string' || !value.trim())) ||
+        (key === 'status' &&
+          (typeof value !== 'string' || !employmentStatuses.has(value))) ||
+        (key === 'leftOn' &&
+          value !== null &&
+          !/^\d{4}-\d{2}-\d{2}$/.test(String(value)))
       )
     ) {
       throw new ApiError('Invalid profile changes.', 400);
@@ -267,7 +287,10 @@ export const teacherProfileApi = {
         const messages: Record<number, string> = {
           400: 'Teacher profile validation failed.',
           401: 'Your session expired. Please sign in again.',
-          403: 'You are not permitted to edit this teacher.',
+          // The server's own reason (e.g. "Cannot restrict an administrator or owner account") is the useful part here.
+          403: error.message && error.message !== 'Forbidden'
+            ? error.message
+            : 'You are not permitted to edit this teacher.',
           404: 'The teacher profile is unavailable.',
           429: 'Too many requests. Please wait.',
         };

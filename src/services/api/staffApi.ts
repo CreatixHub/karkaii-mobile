@@ -45,6 +45,8 @@ export interface BackendStaff {
 }
 
 export interface CreateTeacherInput {
+  /** File id from POST /api/files, uploaded before the teacher is created. */
+  photoFileId?: string;
   permanentAddressSame?: boolean;
   permanentAddressLine1?: string;
   permanentAddressLine2?: string;

@@ -2,6 +2,9 @@ import { staffApi, type CreateTeacherInput } from '@/services/api/staffApi';
 import { API_URL } from '@/config/env';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { teacherMasterApi, type TeacherSubject } from '@/services/api/teacherMasterApi';
+import { teacherPhotoApi, type SelectedTeacherPhoto } from '@/services/api/teacherPhotoApi';
+import { captureTeacherProfileSession } from '@/services/api/teacherProfileSession';
+import { TeacherPhotoPicker } from './TeacherPhotoPicker';
 import { Alert, Pressable, ScrollView, Text, View } from 'react-native';
 import { useLocalSearchParams, useRouter, type Href } from 'expo-router';
 import { Feather } from '@expo/vector-icons';
@@ -45,6 +48,7 @@ export function TeacherForm({ breadcrumb }: { breadcrumb: string }) {
   });
 
   const [saving, setSaving] = useState(false);
+  const [photo, setPhoto] = useState<SelectedTeacherPhoto | null>(null);
   const savingRef = useRef(false);
   const submissionLocked = useRef(false);
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -316,6 +320,24 @@ export function TeacherForm({ breadcrumb }: { breadcrumb: string }) {
     setSaving(true);
 
     try {
+      // Upload the photo first: if it fails nothing has been created, so no teacher is left without the photo
+      // the user asked for. The file id then goes into the create request itself (one teacher record, one write).
+      if (photo) {
+        try {
+          const session = await captureTeacherProfileSession();
+          payload.photoFileId = await teacherPhotoApi.uploadOnly(photo, session);
+        } catch (photoError) {
+          Alert.alert(
+            'Photo not uploaded',
+            (photoError instanceof Error
+              ? photoError.message
+              : 'The photo could not be uploaded.') +
+              '\n\nThe teacher has not been created. Fix the photo or remove it and try again.',
+          );
+          return;
+        }
+      }
+
       const teacher = await staffApi.createTeacher(payload);
 
       submissionLocked.current = true;
@@ -368,6 +390,13 @@ export function TeacherForm({ breadcrumb }: { breadcrumb: string }) {
               </Pressable>
               {expanded ? (
                 <View className="mt-3">
+                  {section.key === 'personal' && !existing ? (
+                    <TeacherPhotoPicker
+                      photo={photo}
+                      onChange={setPhoto}
+                      disabled={saving}
+                    />
+                  ) : null}
                   <FormFields fields={section.fields} values={values} errors={errors} set={set} isEdit={!!existing} />
                 </View>
               ) : null}

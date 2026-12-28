@@ -49,11 +49,11 @@ function validatePhoto(photo: SelectedTeacherPhoto): void {
 
   if (
     !Number.isFinite(photo.size) ||
-    photo.size <= 0 ||
+    photo.size < 0 || // 0 = the picker did not report a size; the bytes are measured at upload time
     photo.size > MAX_TEACHER_PHOTO_BYTES
   ) {
     throw new ApiError(
-      'Photo must be between 1 byte and 5 MB.',
+      'Photo must be 5 MB or smaller.',
       400,
     );
   }
@@ -139,15 +139,31 @@ async function sendPhoto(
   // Android refuses expo-file-system reads of picked content:// files ("Missing 'READ' permission"), so the
   // picked file is read through fetch() as a Blob, exactly like the student photo upload. The server checks the
   // real image type from the first bytes.
-  const body = await (await fetch(uri)).blob();
+  let body: Blob;
 
-  if (
-    body.size <= 0 ||
-    body.size > MAX_TEACHER_PHOTO_BYTES ||
-    (expectedSize > 0 && body.size !== expectedSize)
-  ) {
-    throw new ApiError('Invalid local image bytes.', 400);
+  try {
+    body = await (await fetch(uri)).blob();
+  } catch {
+    throw new ApiError(
+      'The selected image could not be read from this device. Choose it again.',
+      400,
+    );
   }
+
+  // The size the picker reported can legitimately differ from the file it hands over (re-encoded or
+  // orientation-corrected copy), so only the bytes actually read are checked.
+  if (body.size <= 0) {
+    throw new ApiError(
+      'The selected image is empty or unreadable. Choose a different photo.',
+      400,
+    );
+  }
+
+  if (body.size > MAX_TEACHER_PHOTO_BYTES) {
+    throw new ApiError('Photo exceeds 5 MB.', 400);
+  }
+
+  void expectedSize;
 
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
@@ -213,8 +229,23 @@ async function upload(
   }
 
   if (response.status !== 201) {
+    let reason = '';
+
+    try {
+      const parsed = JSON.parse(response.text);
+      reason = String(parsed?.error?.message ?? parsed?.message ?? '');
+    } catch {
+      reason = '';
+    }
+
     throw new ApiError(
-      'Teacher photo upload was not confirmed.',
+      response.status === 413
+        ? 'Photo is too large for the server.'
+        : response.status === 403
+          ? 'You are not permitted to upload photos.'
+          : reason
+            ? `Photo upload failed: ${reason}`
+            : 'Teacher photo upload was not confirmed.',
       response.status,
     );
   }
@@ -288,11 +319,29 @@ async function associate(
 }
 
 export const teacherPhotoApi = {
+  /** Uploads a picked photo and returns its file id, without linking it to anyone (used by Add Teacher). */
+  async uploadOnly(
+    photo: SelectedTeacherPhoto,
+    session: TeacherProfileSession,
+  ): Promise<string> {
+    if (mutationInProgress) {
+      throw new ApiError('Another teacher photo update is in progress.', 409);
+    }
+
+    mutationInProgress = true;
+
+    try {
+      return await upload(photo, session);
+    } finally {
+      mutationInProgress = false;
+    }
+  },
+
   async pickGallery(): Promise<SelectedTeacherPhoto | null> {
     const result = await ImagePicker.launchImageLibraryAsync({
       mediaTypes: ['images'],
       allowsMultipleSelection: false,
-      quality: 1,
+      quality: 0.8,
     });
 
     if (result.canceled || !result.assets[0]) {
@@ -312,7 +361,8 @@ export const teacherPhotoApi = {
 
     const result = await ImagePicker.launchCameraAsync({
       mediaTypes: ['images'],
-      quality: 1,
+      // Full-quality camera shots are often over the 5 MB limit.
+      quality: 0.8,
     });
 
     if (result.canceled || !result.assets[0]) {
@@ -384,6 +434,10 @@ export const teacherPhotoApi = {
             ? error.name
             : 'Unknown',
         });
+      }
+      // An upload failure means nothing was linked, so the real reason (type, size, permission) is safe and useful to show.
+      if (stage === 'UPLOAD' && error instanceof ApiError && error.message) {
+        throw new ApiError(error.message, error.status);
       }
       throw new ApiError(
         'Photo save was not confirmed. Reload the teacher profile before retrying.',

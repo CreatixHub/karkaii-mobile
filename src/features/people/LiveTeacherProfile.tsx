@@ -274,8 +274,7 @@ export function LiveTeacherProfile({
           setEditing(null);
           setResult(null);
           setReload(n => n + 1);
-        }}
-      />
+        }}      />
     );
   }
 

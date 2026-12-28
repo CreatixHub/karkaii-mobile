@@ -63,9 +63,6 @@ export function buildLiveAdmissionConfig(
 
     badges: () => [],
 
-    // Round photo (or initials) next to the applicant's name in the detail sheet, like the Students page.
-    avatar: (r) => ({ name: r.name, photoFileId: live(r).photoFileId }),
-
     facts: [
       { label: 'Applied', value: (r) => r.appliedOn },
       { label: 'Guardian phone', value: (r) => r.parentPhone },

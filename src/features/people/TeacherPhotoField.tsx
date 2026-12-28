@@ -161,6 +161,7 @@ export function TeacherPhotoField({
     }
   };
 
+  // Verifies the teacher in the background so the Gallery / Camera choice can be shown without an extra step.
   const loadProfile = () =>
     run(async expected => {
       const session =
@@ -181,11 +182,19 @@ export function TeacherPhotoField({
       setProfile(result);
       setPhoto(null);
       setReloadRequired(false);
+      // The user now chooses Gallery or Camera explicitly; nothing opens automatically.
     });
 
   const pick = (source: 'gallery' | 'camera') =>
-    run(async expected => {
-      if (!profile || reloadRequired) return;
+    run(expected => selectPhoto(expected, source, profile));
+
+  const selectPhoto = async (
+    expected: string,
+    source: 'gallery' | 'camera',
+    loaded: EditableTeacherProfile | null,
+  ) => {
+    {
+      if (!loaded || reloadRequired && loaded === profile) return;
 
       const session =
         await captureTeacherProfileSession();
@@ -232,7 +241,8 @@ export function TeacherPhotoField({
       if (!current(expected)) return;
 
       setPhoto(selected);
-    });
+    }
+  };
 
   const save = () =>
     run(async expected => {
@@ -339,6 +349,16 @@ export function TeacherPhotoField({
     );
   };
 
+  // Verify once per teacher when the screen opens (no extra button press).
+  const autoStarted = useRef('');
+
+  useEffect(() => {
+    if (!allowed || autoStarted.current === teacherId) return;
+    autoStarted.current = teacherId;
+    void loadProfile();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [allowed, teacherId]);
+
   if (!allowed) {
     return (
       <Text className="p-4 text-red-600">
@@ -385,24 +405,25 @@ export function TeacherPhotoField({
 
         <Text className="mt-2 text-xs text-slate-500">
           {photo
-            ? `Selected photo - ${(photo.size / 1024).toFixed(0)} KB`
+            ? photo.size > 0
+              ? `Selected photo - ${(photo.size / 1024).toFixed(0)} KB`
+              : 'Selected photo'
             : 'Current profile photo'}
         </Text>
 
       </View>
 
       {!profile || reloadRequired ? (
-        <Pressable
-          disabled={busy}
-          onPress={loadProfile}
-          className="rounded-xl bg-blue-600 p-3"
-        >
-          <Text className="text-center font-bold text-white">
-            {reloadRequired
-              ? 'Reload verified profile'
-              : 'Manage Photo'}
-          </Text>
-        </Pressable>
+        busy ? null : (
+          <Pressable
+            onPress={loadProfile}
+            className="rounded-xl bg-blue-600 p-3"
+          >
+            <Text className="text-center font-bold text-white">
+              Reload and choose photo
+            </Text>
+          </Pressable>
+        )
       ) : (
         <>
           <View className="flex-row gap-3">

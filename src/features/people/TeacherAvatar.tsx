@@ -26,6 +26,20 @@ const MAX_BYTES = 5 * 1024 * 1024;
 
 const MAX_CONCURRENT_PHOTOS = 2;
 
+// Per signed-in user/school/session: loaded photos and photos the server genuinely does not have (404).
+// Remembering both stops the same file being requested again every time a card scrolls or a screen refocuses.
+const photoCache = new Map<string, string | null>();
+
+function remember(key: string, value: string | null) {
+  if (photoCache.size >= 60) {
+    const oldest = photoCache.keys().next().value;
+    if (oldest !== undefined) photoCache.delete(oldest);
+  }
+  photoCache.set(key, value);
+}
+
+class PhotoMissingError extends Error {}
+
 let activePhotoLoads = 0;
 
 const photoQueue: Array<() => void> = [];
@@ -236,6 +250,11 @@ export function TeacherAvatar({
       return;
     }
 
+    if (photoCache.has(key)) {
+      setResult({ key, uri: photoCache.get(key) ?? null });
+      return;
+    }
+
     if (__DEV__) {
       console.log('[TEACHER PHOTO] Loading saved image');
     }
@@ -289,6 +308,12 @@ export function TeacherAvatar({
           },
         );
 
+        if (response.status === 404) {
+          throw new PhotoMissingError(
+            `Photo file ${id} is not stored on the server (HTTP 404)`,
+          );
+        }
+
         if (!response.ok) {
           throw new Error(`Photo unavailable: HTTP ${response.status}`);
         }
@@ -339,10 +364,15 @@ export function TeacherAvatar({
           AppState.currentState === 'active' &&
           getSessionGeneration() === generation
         ) {
+          remember(key, uri);
           setResult({ key, uri });
         }
 
       } catch (error) {
+        if (error instanceof PhotoMissingError) {
+          remember(key, null);
+        }
+
         if (__DEV__ && alive) {
           console.warn(
             '[TEACHER PHOTO]',
