@@ -487,7 +487,7 @@ export function LiveTeacherEditForm({
             </Text>
 
             <TeacherEditPhotoField
-              key={profile.id}
+              key={`photo-${profile.id}`}
               photo={photo}
               existingFileId={profile.photoFileId}
               name={[profile.firstName, profile.lastName].filter(Boolean).join(' ')}
@@ -527,7 +527,7 @@ export function LiveTeacherEditForm({
             ))}
 
             <TeacherStatusPanel
-              key={profile.id}
+              key={`status-${profile.id}`}
               savedStatus={profile.status ?? 'active'}
               selected={status}
               onSelect={setStatus}
