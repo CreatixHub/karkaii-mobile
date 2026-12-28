@@ -134,9 +134,22 @@ export function LiveTeacherProfile({
     !sessionRecoveryError &&
     !sessionCleanupRequired;
 
+  // Picking a photo leaves the app, and the routine re-check on return briefly sets isForegroundVerificationRequired.
+  // That must not close the open edit form (it would drop the picked photo and typed changes); the form itself
+  // blocks saving until the re-check finishes.
+  const editorOpenAllowed =
+    !!user &&
+    canManage &&
+    isAuthenticated &&
+    (role === 'admin' || String(role) === 'owner') &&
+    passwordPolicyKnown &&
+    !mustChangePassword &&
+    !sessionRecoveryError &&
+    !sessionCleanupRequired;
+
   useEffect(() => {
     setEditing(null);
-  }, [user, role, requestedId, canEditTeacher]);
+  }, [user, role, requestedId, editorOpenAllowed]);
 
   const photoEditorAllowed =
     !!user &&
@@ -258,7 +271,7 @@ export function LiveTeacherProfile({
   if (
     editing &&
     allowed &&
-    canEditTeacher &&
+    editorOpenAllowed &&
     editing.owner === user &&
     editing.generation === getSessionGeneration()
   ) {
