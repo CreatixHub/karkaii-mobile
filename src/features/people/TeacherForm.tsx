@@ -320,32 +320,33 @@ export function TeacherForm({ breadcrumb }: { breadcrumb: string }) {
     setSaving(true);
 
     try {
-      // Upload the photo first: if it fails nothing has been created, so no teacher is left without the photo
-      // the user asked for. The file id then goes into the create request itself (one teacher record, one write).
-      if (photo) {
-        try {
-          const session = await captureTeacherProfileSession();
-          payload.photoFileId = await teacherPhotoApi.uploadOnly(photo, session);
-        } catch (photoError) {
-          Alert.alert(
-            'Photo not uploaded',
-            (photoError instanceof Error
-              ? photoError.message
-              : 'The photo could not be uploaded.') +
-              '\n\nThe teacher has not been created. Fix the photo or remove it and try again.',
-          );
-          return;
-        }
-      }
-
       const teacher = await staffApi.createTeacher(payload);
 
       submissionLocked.current = true;
+
+      // The photo is attached to the new teacher through POST /api/staff/:id/photo (shared storage). The teacher
+      // already exists at this point, so a photo failure is reported without undoing the creation.
+      let photoProblem = '';
+      if (photo) {
+        try {
+          const session = await captureTeacherProfileSession();
+          await teacherPhotoApi.uploadForTeacher(String(teacher.id), photo, session);
+        } catch (photoError) {
+          photoProblem = photoError instanceof Error ? photoError.message : 'The photo could not be uploaded.';
+        }
+      }
 
       const name = teacher.fullName ||
         `${teacher.firstName} ${teacher.lastName ?? ''}`.trim();
 
       toast(`${name} added successfully`);
+
+      if (photoProblem) {
+        Alert.alert(
+          'Photo not saved',
+          `${name} was created, but the photo was not saved: ${photoProblem}\n\nOpen Edit Teacher to add the photo again.`,
+        );
+      }
 
       if (teacher.login) {
         Alert.alert(

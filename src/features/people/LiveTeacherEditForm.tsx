@@ -372,12 +372,7 @@ export function LiveTeacherEditForm({
       }
     }
 
-    if (photo) {
-      // Uploaded below, just before the single PATCH; this only marks that a change exists.
-      changes.photoFileId = '1';
-    }
-
-    if (!Object.keys(changes).length) {
+    if (!Object.keys(changes).length && !photo) {
       setError('No changes to save.');
       return;
     }
@@ -396,23 +391,38 @@ export function LiveTeacherEditForm({
         return;
       }
 
-      if (photo) {
-        changes.photoFileId = await teacherPhotoApi.uploadOnly(photo, session);
+      if (Object.keys(changes).length) {
+        await teacherProfileApi.updateProfile(
+          teacherId,
+          profile.updatedAt,
+          changes,
+          session,
+        );
 
         if (!isCurrent(revision, expectedIdentity)) {
           return;
         }
       }
 
-      await teacherProfileApi.updateProfile(
-        teacherId,
-        profile.updatedAt,
-        changes,
-        session,
-      );
+      // The photo goes to POST /api/staff/:id/photo, which stores it in shared storage and links it in one step.
+      if (photo) {
+        try {
+          await teacherPhotoApi.uploadForTeacher(teacherId, photo, session);
+        } catch (photoError) {
+          const reason = photoError instanceof Error ? photoError.message : 'Photo upload failed.';
+          throw new ApiError(
+            Object.keys(changes).length ? `Teacher details were saved, but the photo was not: ${reason}` : reason,
+            photoError instanceof ApiError && photoError.status !== 401 && photoError.status !== 404 && photoError.status !== 409
+              ? photoError.status
+              : 400,
+          );
+        }
 
-      if (!isCurrent(revision, expectedIdentity)) {
-        return;
+        if (!isCurrent(revision, expectedIdentity)) {
+          return;
+        }
+
+        setPhoto(null);
       }
 
       clear();
