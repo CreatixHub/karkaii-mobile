@@ -18,38 +18,8 @@ import { ThemeProvider } from '@/theme/ThemeProvider';
 import { ToastProvider } from '@/ui/Toast';
 
 function ForegroundVerifyingChip() {
-  const [show, setShow] = useState(false);
-
-  React.useEffect(() => {
-    const timer = setTimeout(() => setShow(true), 700);
-    return () => clearTimeout(timer);
-  }, []);
-
-  return (
-    <View
-      style={{ flex: 1, alignItems: 'center', justifyContent: 'flex-end', paddingBottom: 96 }}
-      accessibilityViewIsModal
-    >
-      {show ? (
-        <View
-          style={{
-            flexDirection: 'row',
-            alignItems: 'center',
-            backgroundColor: '#FFFFFF',
-            borderRadius: 999,
-            paddingVertical: 10,
-            paddingHorizontal: 16,
-            elevation: 6,
-          }}
-        >
-          <ActivityIndicator size="small" color="#2563EB" />
-          <Text style={{ marginLeft: 10, color: '#334155', fontWeight: '600' }}>
-            Verifying session...
-          </Text>
-        </View>
-      ) : null}
-    </View>
-  );
+  // Invisible touch blocker only: the routine re-check runs silently, with no "Verifying session" message.
+  return <View style={{ flex: 1 }} accessibilityViewIsModal />;
 }
 
 // MOBILE_FOREGROUND_ACCESS_RESTRICTION

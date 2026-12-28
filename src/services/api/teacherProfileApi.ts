@@ -21,6 +21,8 @@ export interface TeacherProfileChanges {
   status?: 'active' | 'inactive' | 'on_leave' | 'suspended' | 'left';
   leftOn?: string | null;
   leftReason?: string | null;
+  /** A photo already uploaded with teacherPhotoApi.uploadOnly, linked in the same PATCH. */
+  photoFileId?: string | null;
 }
 
 export interface EditableTeacherProfile extends BackendStaff {
@@ -45,6 +47,7 @@ const allowedFields = new Set([
   'status',
   'leftOn',
   'leftReason',
+  'photoFileId',
 ]);
 
 const employmentStatuses = new Set([
@@ -191,6 +194,9 @@ export const teacherProfileApi = {
           (typeof value !== 'string' || !value.trim())) ||
         (key === 'status' &&
           (typeof value !== 'string' || !employmentStatuses.has(value))) ||
+        (key === 'photoFileId' &&
+          value !== null &&
+          !/^[1-9]\d{0,18}$/.test(String(value))) ||
         (key === 'leftOn' &&
           value !== null &&
           !/^\d{4}-\d{2}-\d{2}$/.test(String(value)))

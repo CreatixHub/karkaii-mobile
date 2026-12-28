@@ -129,41 +129,26 @@ async function normalizeAsset(
   return photo;
 }
 
-async function sendPhoto(
+/**
+ * Uploads the picked photo to POST /api/staff/:id/photo, which validates the real image bytes, stores them in the
+ * shared database and links the photo to the teacher in one step.
+ *
+ * The file goes as multipart/form-data built from { uri, name, type }: React Native's networking layer reads the
+ * picked file natively (file:// and content:// on Android, file:// on iOS). Earlier versions read the file in
+ * JavaScript with fetch(uri).blob(), which on Android can return the text "File not found" instead of the image.
+ * Content-Type is NOT set by hand, so the multipart boundary is added automatically.
+ */
+function sendPhoto(
   url: string,
   token: string,
-  mimeType: string,
-  uri: string,
-  expectedSize: number,
+  photo: SelectedTeacherPhoto,
 ): Promise<{ status: number; text: string }> {
-  // Android refuses expo-file-system reads of picked content:// files ("Missing 'READ' permission"), so the
-  // picked file is read through fetch() as a Blob, exactly like the student photo upload. The server checks the
-  // real image type from the first bytes.
-  let body: Blob;
-
-  try {
-    body = await (await fetch(uri)).blob();
-  } catch {
-    throw new ApiError(
-      'The selected image could not be read from this device. Choose it again.',
-      400,
-    );
-  }
-
-  // The size the picker reported can legitimately differ from the file it hands over (re-encoded or
-  // orientation-corrected copy), so only the bytes actually read are checked.
-  if (body.size <= 0) {
-    throw new ApiError(
-      'The selected image is empty or unreadable. Choose a different photo.',
-      400,
-    );
-  }
-
-  if (body.size > MAX_TEACHER_PHOTO_BYTES) {
-    throw new ApiError('Photo exceeds 5 MB.', 400);
-  }
-
-  void expectedSize;
+  const form = new FormData();
+  form.append('file', {
+    uri: photo.uri,
+    name: photo.name,
+    type: photo.mimeType,
+  } as unknown as Blob);
 
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
@@ -173,95 +158,81 @@ async function sendPhoto(
 
     xhr.setRequestHeader('Authorization', `Bearer ${token}`);
     xhr.setRequestHeader('X-Client', 'mobile');
-    xhr.setRequestHeader('Content-Type', mimeType);
+    xhr.setRequestHeader('Accept', 'application/json');
     xhr.setRequestHeader('Cache-Control', 'no-store');
 
-    xhr.onload = () => resolve({
-      status: xhr.status,
-      text: xhr.responseText,
-    });
+    xhr.onload = () => resolve({ status: xhr.status, text: xhr.responseText });
+    xhr.onerror = () => reject(new ApiError('Could not reach the school server to upload the photo. Check your connection.', 0));
+    xhr.ontimeout = () => reject(new ApiError('Photo upload timed out.', 408));
+    xhr.onabort = () => reject(new ApiError('Photo upload cancelled.', 0));
 
-    xhr.onerror = () => reject(
-      new ApiError('Photo upload could not be verified.', 0),
-    );
-
-    xhr.ontimeout = () => reject(
-      new ApiError('Photo upload timed out.', 408),
-    );
-
-    xhr.onabort = () => reject(
-      new ApiError('Photo upload cancelled.', 0),
-    );
-
-    xhr.send(body);
+    xhr.send(form);
   });
 }
 
-async function upload(
+/** Uploads the photo for this teacher and returns the new file id (already linked on the server). */
+async function uploadForTeacher(
+  teacherId: string,
   photo: SelectedTeacherPhoto,
   session: TeacherProfileSession,
-): Promise<string> {
+): Promise<TeacherPhotoResult> {
+  if (!validId(teacherId)) {
+    throw new ApiError('Invalid teacher profile.', 400);
+  }
+
   validatePhoto(photo);
 
   await assertTeacherProfileSession(session);
 
-  const url =
-    `${API_URL.replace(/\/$/, '')}/api/files` +
-    // The backend's accepted image purposes are admission_photo / student_photo; student_photo is the one an
-    // administrator (students.edit) may use, and the stored file is then linked to the teacher via staff.photoFileId.
-    `?purpose=student_photo` +
-    `&filename=${encodeURIComponent(photo.name)}`;
+  const url = `${API_URL.replace(/\/$/, '')}/api/staff/${encodeURIComponent(teacherId)}/photo`;
 
-  await assertTeacherProfileSession(session);
-
-  const response = await sendPhoto(
-    url,
-    session.accessToken,
-    photo.mimeType,
-    photo.uri,
-    photo.size,
-  );
-
-  await assertTeacherProfileSession(session);
+  const response = await sendPhoto(url, session.accessToken, photo);
 
   if (__DEV__) {
     console.log('[PHOTO SERVER STATUS]', response.status);
   }
 
-  if (response.status !== 201) {
-    let reason = '';
+  let parsed: { data?: { photoFileId?: unknown; staff?: { id?: unknown; updatedAt?: unknown } }; error?: { message?: unknown }; message?: unknown } | null = null;
 
-    try {
-      const parsed = JSON.parse(response.text);
-      reason = String(parsed?.error?.message ?? parsed?.message ?? '');
-    } catch {
-      reason = '';
-    }
+  try {
+    parsed = JSON.parse(response.text);
+  } catch {
+    parsed = null;
+  }
+
+  if (response.status !== 200) {
+    const reason = String(parsed?.error?.message ?? parsed?.message ?? '');
 
     throw new ApiError(
       response.status === 413
-        ? 'Photo is too large for the server.'
-        : response.status === 403
-          ? 'You are not permitted to upload photos.'
-          : reason
-            ? `Photo upload failed: ${reason}`
-            : 'Teacher photo upload was not confirmed.',
+        ? 'Photo must be 5 MB or smaller.'
+        : response.status === 401
+          ? 'Your session has expired. Sign in again and retry.'
+          : response.status === 403
+            ? 'You are not permitted to change teacher photos.'
+            : response.status === 404
+              ? 'This teacher could not be found. Reload the teacher profile.'
+              : reason
+                ? `Photo upload failed: ${reason}`
+                : `Photo upload failed (HTTP ${response.status}).`,
       response.status,
     );
   }
 
-  const body = JSON.parse(response.text);
+  await assertTeacherProfileSession(session);
 
-  const id = String(body?.data?.id ?? '');
+  const photoFileId = String(parsed?.data?.photoFileId ?? '');
+  const staff = parsed?.data?.staff;
 
-  if (!validId(id)) {
-    throw new ApiError(
-      'Invalid photo upload response.',
-      502,
-    );
+  if (!validId(photoFileId) || String(staff?.id ?? '') !== teacherId) {
+    throw new ApiError('Invalid photo upload response.', 502);
   }
 
-  return id;
+  return {
+    id: teacherId,
+    photoFileId,
+    updatedAt: String(staff?.updatedAt ?? new Date().toISOString()),
+  };
 }
 
 async function associate(
@@ -319,8 +290,9 @@ async function associate(
 }
 
 export const teacherPhotoApi = {
-  /** Uploads a picked photo and returns its file id, without linking it to anyone (used by Add Teacher). */
-  async uploadOnly(
+  /** Uploads the photo, stores it in shared storage and links it to the teacher; returns the new file id. */
+  async uploadForTeacher(
+    teacherId: string,
     photo: SelectedTeacherPhoto,
     session: TeacherProfileSession,
   ): Promise<string> {
@@ -331,7 +303,7 @@ export const teacherPhotoApi = {
     mutationInProgress = true;
 
     try {
-      return await upload(photo, session);
+      return (await uploadForTeacher(teacherId, photo, session)).photoFileId as string;
     } finally {
       mutationInProgress = false;
     }
@@ -401,21 +373,9 @@ export const teacherPhotoApi = {
         console.log('[TEACHER PHOTO] Upload started');
       }
 
-      const photoFileId = await upload(photo, session);
+      void expectedUpdatedAt;
 
-      stage = 'ASSOCIATION';
-
-      if (__DEV__) {
-        console.log('[TEACHER PHOTO] Upload completed');
-        console.log('[TEACHER PHOTO] Association started');
-      }
-
-      const result = await associate(
-        teacherId,
-        expectedUpdatedAt,
-        photoFileId,
-        session,
-      );
+      const result = await uploadForTeacher(teacherId, photo, session);
 
       if (__DEV__) {
         console.log('[TEACHER PHOTO] Association completed');

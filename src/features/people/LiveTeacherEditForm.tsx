@@ -18,6 +18,9 @@ import {
 } from 'react-native';
 
 import { useFocusEffect } from 'expo-router';
+import { TeacherEditPhotoField } from './TeacherEditPhotoField';
+import type { SelectedTeacherPhoto } from '@/services/api/teacherPhotoApi';
+import { teacherPhotoApi } from '@/services/api/teacherPhotoApi';
 import { TeacherStatusPanel, isRestrictedStatus } from './TeacherStatusPanel';
 import type { TeacherStatus } from '@/services/api/staffApi';
 import { useAuth } from '@/hooks/useAuth';
@@ -132,6 +135,7 @@ export function LiveTeacherEditForm({
   const [leftOn, setLeftOn] = useState('');
   const [leftReason, setLeftReason] = useState('');
 
+  const [photo, setPhoto] = useState<SelectedTeacherPhoto | null>(null);
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
@@ -368,7 +372,7 @@ export function LiveTeacherEditForm({
       }
     }
 
-    if (!Object.keys(changes).length) {
+    if (!Object.keys(changes).length && !photo) {
       setError('No changes to save.');
       return;
     }
@@ -387,15 +391,38 @@ export function LiveTeacherEditForm({
         return;
       }
 
-      await teacherProfileApi.updateProfile(
-        teacherId,
-        profile.updatedAt,
-        changes,
-        session,
-      );
+      if (Object.keys(changes).length) {
+        await teacherProfileApi.updateProfile(
+          teacherId,
+          profile.updatedAt,
+          changes,
+          session,
+        );
 
-      if (!isCurrent(revision, expectedIdentity)) {
-        return;
+        if (!isCurrent(revision, expectedIdentity)) {
+          return;
+        }
+      }
+
+      // The photo goes to POST /api/staff/:id/photo, which stores it in shared storage and links it in one step.
+      if (photo) {
+        try {
+          await teacherPhotoApi.uploadForTeacher(teacherId, photo, session);
+        } catch (photoError) {
+          const reason = photoError instanceof Error ? photoError.message : 'Photo upload failed.';
+          throw new ApiError(
+            Object.keys(changes).length ? `Teacher details were saved, but the photo was not: ${reason}` : reason,
+            photoError instanceof ApiError && photoError.status !== 401 && photoError.status !== 404 && photoError.status !== 409
+              ? photoError.status
+              : 400,
+          );
+        }
+
+        if (!isCurrent(revision, expectedIdentity)) {
+          return;
+        }
+
+        setPhoto(null);
       }
 
       clear();
@@ -469,6 +496,15 @@ export function LiveTeacherEditForm({
               Employee ID: {profile.employeeNo}
             </Text>
 
+            <TeacherEditPhotoField
+              key={`photo-${profile.id}`}
+              photo={photo}
+              existingFileId={profile.photoFileId}
+              name={[profile.firstName, profile.lastName].filter(Boolean).join(' ')}
+              disabled={saving || loading}
+              onChange={setPhoto}
+            />
+
             {fields.map(([key, label]) => (
               <View key={key} className="mt-4">
                 <Text className="mb-2 font-semibold text-slate-700 dark:text-white">
@@ -501,7 +537,7 @@ export function LiveTeacherEditForm({
             ))}
 
             <TeacherStatusPanel
-              key={profile.id}
+              key={`status-${profile.id}`}
               savedStatus={profile.status ?? 'active'}
               selected={status}
               onSelect={setStatus}
